@@ -1166,7 +1166,7 @@ def try_lazy_construct_conjunction(exists_node: AST_Quantifier, ctx: EvaluationC
             new_atom = divide_relation_by_gcd(atom)
             if isinstance(new_atom, BoolLiteral) and new_atom.value == False:
                 assert ctx.alphabet
-                return NFA.trivial_nonaccepting(ctx.alphabet)
+                return ctx.get_automaton_class_for_current_backend().trivial_nonaccepting(ctx.alphabet)
         else:
             new_atom = atom
         new_atoms.append(new_atom)
