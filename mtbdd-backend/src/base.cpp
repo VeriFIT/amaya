@@ -560,6 +560,13 @@ void NFA::remove_states(std::set<State>& states_to_remove) {
     // The operation cache is keyed by a fresh operation id: keyed by the address of `states_to_remove`, a
     // later call whose set lives at the same address would reuse the leaves computed for another set.
     const u64 operation_id = get_next_operation_id();
+    // The parameter of remove_states2_op: a bit set over the states from the smallest to the largest removed one.
+    const State smallest_removed_state = states_to_remove.empty() ? 0 : *states_to_remove.begin();
+    const u64 removed_state_span = states_to_remove.empty() ? 0 : *states_to_remove.rbegin() - smallest_removed_state + 1;
+    Bit_Set::Block_Arena_Allocator removed_states_allocator =
+        Bit_Set::create_allocator_for_n_states(std::max<u64>(removed_state_span, 1), 1, smallest_removed_state);
+    Bit_Set::Bit_Set* removed_states = removed_states_allocator.alloc();
+    for (State state : states_to_remove) removed_states->add_state(state);
     for (auto transitions_it = transitions.begin(); transitions_it != transitions.end(); ) {
         auto [state, state_transitions] = *transitions_it;
 
@@ -569,7 +576,7 @@ void NFA::remove_states(std::set<State>& states_to_remove) {
         } else {
             using namespace sylvan;
             MTBDD new_state_transitions = mtbdd_uapplyp(state_transitions, TASK(remove_states2_op), operation_id,
-                                                        reinterpret_cast<u64>(&states_to_remove));
+                                                        reinterpret_cast<u64>(removed_states));
             sylvan::mtbdd_deref(state_transitions);
             sylvan::mtbdd_ref(new_state_transitions);
             transitions[state] = new_state_transitions;

@@ -507,13 +507,20 @@ TASK_IMPL_2(MTBDD, remove_states2_op, MTBDD, dd, size_t, param) {
     if (dd == mtbdd_false) return mtbdd_false;
 
     if (mtbdd_isleaf(dd)) {
-        auto states_to_remove = reinterpret_cast<std::set<State>*>(param);
+        // One pass over the leaf: a set difference against the (possibly much larger) set of removed
+        // states would walk the whole set for every leaf. `param` is a bit set covering the removed states.
+        auto removed_states = reinterpret_cast<const Bit_Set::Bit_Set*>(param);
         auto leaf_contents = reinterpret_cast<Transition_Destination_Set*>(mtbdd_getvalue(dd));
 
         Transition_Destination_Set new_leaf_contents;
-        std::set_difference(leaf_contents->destination_set.begin(), leaf_contents->destination_set.end(),
-                            states_to_remove->begin(), states_to_remove->end(),
-                            std::inserter(new_leaf_contents.destination_set, new_leaf_contents.destination_set.begin()));
+        new_leaf_contents.destination_set.reserve(leaf_contents->destination_set.size());
+        for (State state : leaf_contents->destination_set) {
+            // Bit_Set::has_state requires a state inside the range the bit set was sized for.
+            bool is_removed = static_cast<u64>(state - removed_states->state_bias) < removed_states->capacity()
+                              && removed_states->has_state(state);
+            if (!is_removed) new_leaf_contents.destination_set.push_back(state);
+        }
+        if (new_leaf_contents.destination_set.size() == leaf_contents->destination_set.size()) return dd;
 
         MTBDD leaf = make_set_leaf(&new_leaf_contents);
         return leaf;
