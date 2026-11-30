@@ -7,6 +7,7 @@ from amaya.relations_structures import (
     Connective_Type,
     Relation,
     Var,
+    format_formula,
     pprint_formula
 )
 from amaya import dsl
@@ -772,7 +773,7 @@ def test_hard_bound_implied_by_enclosing_conjunction_is_replaced_by_true():
 
     simplified_formula = simplify_formula_using_model_properties(formula, Asserted_Model_Properties())
 
-    assert pprint_formula(simplified_formula) == pprint_formula(
+    assert format_formula(simplified_formula) == format_formula(
         AST_Connective(referenced_vars=(x, y), type=Connective_Type.AND, children=(lower_bound_on_x, upper_bound_on_y)))
 
 
@@ -796,7 +797,7 @@ def test_hard_bound_contradicted_by_enclosing_conjunction_is_replaced_by_false()
 
     simplified_formula = simplify_formula_using_model_properties(formula, Asserted_Model_Properties())
 
-    assert pprint_formula(simplified_formula) == pprint_formula(
+    assert format_formula(simplified_formula) == format_formula(
         AST_Connective(referenced_vars=(x, y), type=Connective_Type.AND, children=(lower_bound_on_x, y_equals_one)))
 
 
@@ -814,7 +815,7 @@ def test_hard_bound_in_one_disjunct_does_not_affect_sibling_disjunct():
 
     simplified_formula = simplify_formula_using_model_properties(formula, Asserted_Model_Properties())
 
-    assert pprint_formula(simplified_formula) == pprint_formula(formula)
+    assert format_formula(simplified_formula) == format_formula(formula)
 
 
 def _make_floor_division_definition(dividend: Var, quotient: Var, divisor: int) -> tuple[Relation, Relation]:
@@ -853,7 +854,7 @@ def test_bound_derived_through_division_definition_decides_nested_bound():
         type=Connective_Type.AND,
         children=(lower_bound_on_x, division_lower, division_upper, y_equals_one),
     )
-    assert pprint_formula(simplified_formula) == pprint_formula(expected_formula)
+    assert format_formula(simplified_formula) == format_formula(expected_formula)
 
 
 def test_derived_bound_does_not_remove_its_own_premise():
@@ -870,7 +871,7 @@ def test_derived_bound_does_not_remove_its_own_premise():
 
     simplified_formula = simplify_formula_using_model_properties(formula, Asserted_Model_Properties())
 
-    assert pprint_formula(simplified_formula) == pprint_formula(formula)
+    assert format_formula(simplified_formula) == format_formula(formula)
 
 
 def test_bound_derivation_terminates_on_system_without_fixpoint():
@@ -889,7 +890,7 @@ def test_bound_derivation_terminates_on_system_without_fixpoint():
 
     simplified_formula = simplify_formula_using_model_properties(formula, Asserted_Model_Properties())
 
-    assert simplified_formula == BoolLiteral(False) or pprint_formula(simplified_formula) == pprint_formula(formula)
+    assert simplified_formula == BoolLiteral(False) or format_formula(simplified_formula) == format_formula(formula)
 
 
 def test_bound_derived_in_one_disjunct_does_not_affect_sibling_disjunct():
@@ -911,7 +912,7 @@ def test_bound_derived_in_one_disjunct_does_not_affect_sibling_disjunct():
 
     simplified_formula = simplify_formula_using_model_properties(formula, Asserted_Model_Properties())
 
-    assert pprint_formula(simplified_formula) == pprint_formula(formula)
+    assert format_formula(simplified_formula) == format_formula(formula)
 
 
 def test_conjunction_with_empty_derived_interval_is_false():
@@ -936,6 +937,11 @@ def test_conjunction_with_empty_derived_interval_is_false():
 def _run_unconstrained_vars_pass(formula):
     var_uses = Variable_Use_Info()
     scan_variable_use(formula, var_uses)
+    # The free variables of `formula` stand for variables that are also used outside of it: an equation
+    # over them is scanned (but not added to `formula`), so that the pass treats only the quantified
+    # variables as unconstrained.
+    free_vars = sorted(formula.referenced_vars, key=lambda var: var.id)
+    scan_variable_use(Relation(vars=free_vars, coefs=[1] * len(free_vars), rhs=0, predicate_symbol='='), var_uses)
     return remove_atoms_satisfied_by_unconstrained_vars(formula, var_uses, desired_polarity=True)
 
 
@@ -957,7 +963,7 @@ def test_quantified_var_used_only_in_satisfiable_bounds_is_dropped():
 
     simplified_formula = _run_unconstrained_vars_pass(formula)
 
-    assert pprint_formula(simplified_formula) == pprint_formula(remaining_atom)
+    assert format_formula(simplified_formula) == format_formula(remaining_atom)
 
 
 def test_quantified_var_with_unsatisfiable_bounds_is_kept():
@@ -972,7 +978,7 @@ def test_quantified_var_with_unsatisfiable_bounds_is_kept():
 
     simplified_formula = _run_unconstrained_vars_pass(formula)
 
-    assert pprint_formula(simplified_formula) == pprint_formula(formula)
+    assert format_formula(simplified_formula) == format_formula(formula)
 
 
 def test_free_var_used_only_in_bounds_is_kept():
@@ -984,7 +990,7 @@ def test_free_var_used_only_in_bounds_is_kept():
     # x is free, and it also occurs in a two-variable relation.
     simplified_formula = _run_unconstrained_vars_pass(formula)
 
-    assert pprint_formula(simplified_formula) == pprint_formula(formula)
+    assert format_formula(simplified_formula) == format_formula(formula)
 
 
 def test_quantified_var_used_only_in_bounds_under_negated_quantifier_is_dropped():
@@ -1001,7 +1007,7 @@ def test_quantified_var_used_only_in_bounds_under_negated_quantifier_is_dropped(
 
     simplified_formula = _run_unconstrained_vars_pass(formula)
 
-    assert pprint_formula(simplified_formula) == pprint_formula(AST_Negation(referenced_vars=(x,), child=x_upper_bound))
+    assert format_formula(simplified_formula) == format_formula(AST_Negation(referenced_vars=(x,), child=x_upper_bound))
 
 
 def test_quantified_var_used_only_in_bounds_of_negated_conjunction_is_kept():
@@ -1019,7 +1025,7 @@ def test_quantified_var_used_only_in_bounds_of_negated_conjunction_is_kept():
 
     simplified_formula = _run_unconstrained_vars_pass(formula)
 
-    assert pprint_formula(simplified_formula) == pprint_formula(formula)
+    assert format_formula(simplified_formula) == format_formula(formula)
 
 
 def test_quantified_var_bounds_split_across_disjuncts_are_kept():
@@ -1039,7 +1045,7 @@ def test_quantified_var_bounds_split_across_disjuncts_are_kept():
 
     simplified_formula = _run_unconstrained_vars_pass(formula)
 
-    assert pprint_formula(simplified_formula) == pprint_formula(formula)
+    assert format_formula(simplified_formula) == format_formula(formula)
 
 
 def test_implied_bound_that_is_direct_conjunct_is_kept():
@@ -1064,4 +1070,4 @@ def test_implied_bound_that_is_direct_conjunct_is_kept():
 
     simplified_formula = simplify_formula_using_model_properties(formula, Asserted_Model_Properties())
 
-    assert pprint_formula(simplified_formula) == pprint_formula(formula)
+    assert format_formula(simplified_formula) == format_formula(formula)
