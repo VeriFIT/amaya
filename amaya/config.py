@@ -171,6 +171,17 @@ class OptimizationsConfig:
         (exists ((v Int)) (and (<= 0 v) (<= v x) (<= y v)))   --->   (and (<= 0 x) (<= y x))
     """
 
+    merge_hard_bounds_in_disjunctions: bool = False
+    """
+    In every disjunction, keep only the weakest lower and the weakest upper hard bound of each variable,
+    and replace the disjunction by True if these two bounds cover all integers. Runs only in the
+    optimization pipeline (--opt-fixpoint). See amaya/preprocessing/disjunctive_bounds.py.
+
+    Example:
+        (or (<= x 300) (>= x 301) phi)   --->   true
+        (or (>= x 3) (>= x 5) phi)       --->   (or (>= x 3) phi)
+    """
+
     propagate_modular_bounds: bool = False
     """
     (EXPERIMENTAL) Eliminate quantified variables that a congruence determines, carrying their bounds

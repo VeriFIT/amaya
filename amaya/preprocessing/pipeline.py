@@ -24,6 +24,7 @@ from amaya.preprocessing import flatten_bool_nary_connectives
 from amaya.preprocessing.antiprenexing import miniscope_quantifiers
 from amaya.preprocessing.conditional_equality_resolution import fill_referenced_vars, resolve_conditional_equalities
 from amaya.preprocessing.connective_child_dedup import remove_duplicit_connective_children
+from amaya.preprocessing.disjunctive_bounds import merge_hard_bounds_in_disjunctions
 from amaya.preprocessing.eval import VarInfo
 from amaya.preprocessing.inner_quantifier_squeeze_elimination import eliminate_inner_quantifier_squeezes
 from amaya.preprocessing.unit_coefficient_fourier_motzkin import eliminate_unit_coefficient_vars_by_fourier_motzkin
@@ -213,6 +214,13 @@ def _registry_definition() -> List[Pass_Descriptor]:
             tier=Pass_Tier.CORE,
             consumes=frozenset({EQUALITY_EXPOSED, ATOM_REWRITTEN, BOOL_LITERAL, NARY_SHAPE}),
             produces=frozenset({BOOL_LITERAL, ATOM_REWRITTEN, SUBTREE_REMOVED}),
+        ),
+        Pass_Descriptor(
+            name='disjunctive-bounds', config_flag='merge_hard_bounds_in_disjunctions',
+            run=lambda ast, ctx: merge_hard_bounds_in_disjunctions(ast),
+            tier=Pass_Tier.CORE,
+            consumes=frozenset({BOUNDS_TIGHTENED, ATOM_REWRITTEN, SUBTREE_REMOVED, NARY_SHAPE}),
+            produces=frozenset({BOOL_LITERAL, SUBTREE_REMOVED}),
         ),
         Pass_Descriptor(
             name='unconstrained-vars', config_flag='reason_about_models', run=_pass_unconstrained_vars,

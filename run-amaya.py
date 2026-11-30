@@ -399,6 +399,7 @@ opt_to_config_field = {
     'rce': 'resolve_conditional_equalities',
     'squeeze-elimination': 'eliminate_squeezed_inner_quantifiers',
     'unit-coefficient-fm': 'eliminate_unit_coefficient_vars_by_fourier_motzkin',
+    'disjunctive-bounds': 'merge_hard_bounds_in_disjunctions',
     'bounded-congruence': 'use_bounded_congruence_construction',
 }
 optimization_choices = list(opt_to_config_field.keys()) + ['all']
