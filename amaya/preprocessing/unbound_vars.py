@@ -1328,6 +1328,13 @@ class Parent_Context_Var_Values:
                 return ctx[var]
         return Value_Interval()  # [-Inf,Inf]
 
+    def lookup_values_asserted_by_enclosing_contexts(self, var: Var) -> Value_Interval:
+        """ Like `lookup_asserted_values`, but ignores the innermost (current) context. """
+        for ctx in reversed(self.asserted_var_values[:-1]):
+            if var in ctx:
+                return ctx[var]
+        return Value_Interval()  # [-Inf,Inf]
+
     def exit_context(self):
         self.asserted_var_values.pop(-1)
 
@@ -1397,6 +1404,11 @@ def _prune_in_connective(connective: AST_Connective, contexter: Parent_Context_V
                 contexter.exit_context()
                 return BoolLiteral(False)
 
+            # The context of this AND stores the whole interval of every variable bounded by one of its
+            # conjuncts, including limits inherited from enclosing ANDs. Only limits that are stronger than
+            # those of the enclosing ANDs are emitted: an inherited limit is implied by an enclosing AND,
+            # model-reasoning (`theory_reasoning.py:_simplify_formula_using_model_properties`) replaces such
+            # a bound by True, and emitting it again makes the two passes alternate.
             new_bounds = []
             for var, var_values in contexter.asserted_var_values[-1].items():
                 is_single_value_implied = var_values.lower_limit == var_values.upper_limit
@@ -1404,10 +1416,12 @@ def _prune_in_connective(connective: AST_Connective, contexter: Parent_Context_V
                     new_bounds.append(Relation(vars=[var], coefs=[1], rhs=var_values.lower_limit, predicate_symbol='='))
                     continue
 
-                if var_values.lower_limit is not None:
+                enclosing_values = contexter.lookup_values_asserted_by_enclosing_contexts(var)
+
+                if var_values.lower_limit is not None and var_values.lower_limit != enclosing_values.lower_limit:
                     new_bounds.append(Relation(vars=[var], coefs=[-1], rhs=-var_values.lower_limit, predicate_symbol='<='))
 
-                if var_values.upper_limit is not None:
+                if var_values.upper_limit is not None and var_values.upper_limit != enclosing_values.upper_limit:
                     new_bounds.append(Relation(vars=[var], coefs=[1], rhs=var_values.upper_limit, predicate_symbol='<='))
 
             def is_bound(node: ASTp_Node):

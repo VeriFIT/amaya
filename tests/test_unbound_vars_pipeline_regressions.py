@@ -14,7 +14,7 @@ from amaya.preprocessing.unbound_vars import (
     are_exists_and_trees_isomorphic,
     prune_conjunctions_false_due_to_parent_context,
 )
-from amaya.relations_structures import AST_Negation, Relation, Var
+from amaya.relations_structures import AST_Connective, AST_Negation, Connective_Type, Relation, Var, format_formula
 
 
 X, Y, Z = Var(id=1), Var(id=2), Var(id=3)
@@ -51,3 +51,27 @@ def test_isomorphism_check_with_unmapped_variable_reports_false_not_keyerror():
     right = Relation(vars=[Y], coefs=[1], rhs=0, predicate_symbol='<=')
 
     assert are_exists_and_trees_isomorphic(left, right, free_vars=[X]) is False
+
+
+def test_nested_conjunction_does_not_receive_bounds_of_enclosing_conjunction():
+    # (and (-x <= 83) (or (and (x <= -1) (= y 1)) (= y 2))): the inner AND bounds x from above only. Its
+    # interval for x inherits the lower limit -83 of the outer AND, which must not be emitted as a conjunct
+    # of the inner AND - model-reasoning removes such an implied bound, and the two passes then alternate.
+    x, y = Var(1), Var(2)
+    inner_upper_bound = Relation(vars=[x], coefs=[1], rhs=-1, predicate_symbol='<=')
+    inner_conjunction = AST_Connective(referenced_vars=(x, y), type=Connective_Type.AND, children=(
+        inner_upper_bound,
+        Relation(vars=[y], coefs=[1], rhs=1, predicate_symbol='='),
+    ))
+    formula = AST_Connective(referenced_vars=(x, y), type=Connective_Type.AND, children=(
+        Relation(vars=[x], coefs=[-1], rhs=83, predicate_symbol='<='),
+        AST_Connective(referenced_vars=(x, y), type=Connective_Type.OR, children=(
+            inner_conjunction,
+            Relation(vars=[y], coefs=[1], rhs=2, predicate_symbol='='),
+        )),
+    ))
+
+    result = prune_conjunctions_false_due_to_parent_context(formula)
+
+    result_inner_conjunction = result.children[-1].children[0]
+    assert format_formula(result_inner_conjunction) == format_formula(inner_conjunction)
