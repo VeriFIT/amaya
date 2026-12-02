@@ -755,7 +755,14 @@ def _convert_ast_into_evaluable_form(ast: Raw_AST,
         raw_quantifier_list: List[Tuple[str, str]] = ast[1]  # type: ignore
         quantifier_list = scoper.enter_quantifier(raw_quantifier_list)
 
-        child, child_ast_info = _convert_ast_into_evaluable_form(ast[2], dep_graph, bool_vars, scoper)
+        # Bool variables bound here must be known as Bool in the body, otherwise `(= b c)` over two of them
+        # is converted into the Int equation `b - c = 0` instead of an equivalence. A bound Int variable
+        # shadows an outer Bool variable of the same name.
+        bound_bool_var_names = {name for name, sort in raw_quantifier_list if sort == 'Bool'}
+        bound_non_bool_var_names = {name for name, sort in raw_quantifier_list if sort != 'Bool'}
+        bool_vars_in_body = (bool_vars - bound_non_bool_var_names) | bound_bool_var_names
+
+        child, child_ast_info = _convert_ast_into_evaluable_form(ast[2], dep_graph, bool_vars_in_body, scoper)
 
         bound_vars: List[Var] = [var for var in quantifier_list if var in child_ast_info.used_vars]
         if not bound_vars:
