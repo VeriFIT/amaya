@@ -1,4 +1,5 @@
 #include <chrono>
+#include <set>
 
 #include <sylvan.h>
 #include <sylvan_mtbdd.h>
@@ -50,6 +51,15 @@ NFA do_pad_closure_using_bit_sets(NFA* nfa, Bit_Set::Block_Arena_Allocator* allo
 
     g_pad_closure_info->final_states_bits = initial_frontier;
 
+    // Whether a state belongs to the frontier matters only for the states that have a transition into it.
+    // States without incoming transitions (typically the initial state, whose transitions also carry the
+    // Bool tracks) are therefore left out of the fixpoint, which keeps those tracks out of the frontier MTBDD.
+    std::set<State> states_with_incoming_transitions;
+    for (auto& [origin, state_mtbdd]: nfa->transitions) {
+        std::set<State> post = nfa->get_state_post(origin);
+        states_with_incoming_transitions.insert(post.begin(), post.end());
+    }
+
     bool was_frontier_modified = true;
     while (was_frontier_modified) {
         AMAYA_CHECK_INTERRUPT();
@@ -63,6 +73,7 @@ NFA do_pad_closure_using_bit_sets(NFA* nfa, Bit_Set::Block_Arena_Allocator* allo
         g_pad_closure_stats.frontier_passes += 1;
 
         for (auto& [origin, state_mtbdd]: nfa->transitions) {
+            if (!states_with_incoming_transitions.count(origin)) continue;
             g_pad_closure_stats.frontier_applies += 1;
             MTBDD tmp_frontier = mtbdd_applyp(state_mtbdd,
                                               this_iter_end_frontier,
@@ -99,12 +110,28 @@ NFA do_pad_closure_using_bit_sets(NFA* nfa, Bit_Set::Block_Arena_Allocator* allo
 
     bool was_any_transition_added = false;
     for (auto& [state, state_transition_mtbdd]: nfa->transitions) {
+        // A state left out of the fixpoint is added to the frontier here, for its own augmentation only:
+        // add_pad_transitions_bit_set_op adds pad transitions only from origins that are in the frontier.
+        MTBDD frontier_for_state = frontier;
+        sylvan::mtbdd_ref(frontier_for_state);
+        if (!states_with_incoming_transitions.count(state)) {
+            MTBDD extended_frontier = mtbdd_applyp(state_transition_mtbdd,
+                                                   frontier,
+                                                   state,
+                                                   TASK(build_pad_closure_bit_set_fronier_op),
+                                                   AMAYA_EXTEND_FRONTIER_OP_ID);
+            sylvan::mtbdd_ref(extended_frontier);
+            sylvan::mtbdd_deref(frontier_for_state);
+            frontier_for_state = extended_frontier;
+        }
+
         g_pad_closure_stats.augment_applies += 1;
         MTBDD new_transitions_mtbdd = mtbdd_applyp(state_transition_mtbdd,
-                                                   frontier,
+                                                   frontier_for_state,
                                                    static_cast<u64>(state),
                                                    TASK(add_pad_transitions_bit_set_op),
                                                    current_pad_closure_id);
+        sylvan::mtbdd_deref(frontier_for_state);
 
         // Increase the ref counter regardless of whether the automaton has been modified
         // to maintain the invariant that any automaton resulting from an operation should
