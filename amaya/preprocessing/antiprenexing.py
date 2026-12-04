@@ -1,5 +1,6 @@
 from collections import defaultdict
 import functools
+import math
 
 from typing import Dict, Iterable, List, Optional, Set
 from amaya import logger
@@ -101,6 +102,38 @@ def _find_reason_to_miniscope_lazily_constructible_block(quantif_node: AST_Quant
     return None
 
 
+def _compute_value_range_sizes_from_hard_bounds(atoms: Iterable[ASTp_Node], vars: Iterable[Var]) -> Dict[Var, float]:
+    """
+    Compute, for every given variable, the number of integer values allowed by the single-variable
+    inequations a*x <= c among the given atoms (other atoms are ignored).
+
+    :returns: Mapping var -> number of values; math.inf if the variable lacks a lower or an upper bound.
+    """
+    lower_bounds: Dict[Var, int] = {}
+    upper_bounds: Dict[Var, int] = {}
+    vars = set(vars)
+    for atom in atoms:
+        if not (isinstance(atom, Relation) and atom.predicate_symbol == '<=' and len(atom.vars) == 1):
+            continue
+        var, coef = atom.vars[0], atom.coefs[0]
+        if var not in vars or coef == 0:
+            continue
+        if coef > 0:
+            upper_bound = atom.rhs // coef
+            upper_bounds[var] = min(upper_bounds.get(var, upper_bound), upper_bound)
+        else:
+            lower_bound = -(atom.rhs // -coef)  # ceil(rhs / coef) for coef < 0
+            lower_bounds[var] = max(lower_bounds.get(var, lower_bound), lower_bound)
+
+    range_sizes: Dict[Var, float] = {}
+    for var in vars:
+        if var in lower_bounds and var in upper_bounds:
+            range_sizes[var] = max(upper_bounds[var] - lower_bounds[var] + 1, 0)
+        else:
+            range_sizes[var] = math.inf
+    return range_sizes
+
+
 def _perform_miniscoping(quantif_node: AST_Quantifier) -> ASTp_Node:
     if isinstance(quantif_node.child, AST_Negation):
         return quantif_node
@@ -135,6 +168,10 @@ def _perform_miniscoping(quantif_node: AST_Quantifier) -> ASTp_Node:
 
     scope_range = list(miniscope_quantifiers(child) for child in connective.children)
 
+    # Ties in the number of children a bound variable occurs in are broken by preferring the variable with
+    # fewer values allowed by its hard bounds, so that variables with large ranges are quantified outermost.
+    value_range_sizes = _compute_value_range_sizes_from_hard_bounds(connective.children, bound_vars)
+
     min_var_covers_entire_scope = False
     while not min_var_covers_entire_scope and bound_vars:
         # Select var with min scope
@@ -148,7 +185,8 @@ def _perform_miniscoping(quantif_node: AST_Quantifier) -> ASTp_Node:
         if not var_to_child_indices:
             break
 
-        min_scope_var = min(var_to_child_indices, key=lambda var: (len(var_to_child_indices[var]), var))
+        min_scope_var = min(var_to_child_indices,
+                            key=lambda var: (len(var_to_child_indices[var]), value_range_sizes[var], var))
 
         if len(var_to_child_indices[min_scope_var]) == len(scope_range):
             min_var_covers_entire_scope = True
