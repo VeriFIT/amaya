@@ -152,6 +152,12 @@ struct NFA {
     // @Cleanup: Factor out the sylvan global configuration into a context struct
     void perform_pad_closure();
 
+    /**
+     * Existentially abstract `var` from every transition MTBDD (sylvan::mtbdd_abstract with
+     * project_variable_away_abstract_op) and remove it from `vars`. Does not perform pad closure.
+     */
+    void project_variable_away(sylvan::BDDVAR var);
+
     void add_transition(State from, State to, u64 symbol, u64 quantified_bits_mask);
     void add_transition(State from, State to, u8* symbol);
     void add_transition(State from, State to, std::vector<u8>&& symbol);

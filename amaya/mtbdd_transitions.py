@@ -186,14 +186,7 @@ class MTBDDTransitionFn():
         old_vars = self._nfa.vars
         if variable.id not in old_vars:
             return  # variable does not occur in the automaton - projection is identity
-        var_idx = old_vars.index(variable.id)
-        new_vars = old_vars[:var_idx] + old_vars[var_idx + 1:]
-
-        new_nfa = libamaya.PyNFA(vars=new_vars)
-        for origin, dest, symbol in self._nfa.get_symbolic_transitions():
-            new_symbol = symbol[:var_idx] + symbol[var_idx + 1:]
-            _add_transition(new_nfa, origin, dest, new_symbol)
-        self._nfa = new_nfa
+        self._nfa.project_variable_away(variable.id)
 
     def rename_vars(self, renaming: Dict[int, int]):
         """
