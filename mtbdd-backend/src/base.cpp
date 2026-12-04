@@ -268,6 +268,30 @@ The MTBDD pad closure works in two steps:
    can be reached directly, but it can be reached via a series of transitions along
    certain alhabet symbol (decided using the frontier)
  */
+void NFA::project_variable_away(sylvan::BDDVAR var) {
+    LACE_ME;
+    using namespace sylvan; // mtbdd_abstract is a Lace task macro and cannot be namespace-qualified
+    sylvan::BDDSET vars_to_project_away = sylvan::mtbdd_set_from_array(&var, 1);
+    sylvan::mtbdd_ref(vars_to_project_away);
+
+    for (auto& [state, transition_mtbdd] : transitions) {
+        sylvan::MTBDD projected_mtbdd = mtbdd_abstract(transition_mtbdd, vars_to_project_away,
+                                                       TASK(project_variable_away_abstract_op));
+        sylvan::mtbdd_ref(projected_mtbdd);
+        sylvan::mtbdd_deref(transition_mtbdd);
+        transition_mtbdd = projected_mtbdd;
+    }
+    sylvan::mtbdd_deref(vars_to_project_away);
+
+    if (sylvan::mtbdd_set_contains(vars, var)) {
+        sylvan::BDDSET remaining_vars = sylvan::mtbdd_set_remove(vars, var);
+        sylvan::mtbdd_ref(remaining_vars);
+        sylvan::mtbdd_deref(vars);
+        vars = remaining_vars;
+        var_count -= 1;
+    }
+}
+
 void NFA::perform_pad_closure() {
     if (states.empty()) return;
 

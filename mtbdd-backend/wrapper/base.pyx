@@ -112,6 +112,7 @@ cdef extern from "base.hpp":
         NFA(NFA other) except +
 
         void perform_pad_closure() except +
+        void project_variable_away(BDDVAR var) except +
 
         void add_transition(State src, State dest, u64 symbol, u64 quantified_bits_mask) except +
         void add_transition(State src, State dest, vector[u8] symbol) except +
@@ -296,6 +297,10 @@ cdef class PyNFA:
     def remove_states(self, states_to_remove):
         cdef cpp_set[State] states = <cpp_set[State]> states_to_remove
         self._c_nfa.remove_states(states)
+
+    def project_variable_away(self, var):
+        """Existentially abstract the track `var` from every transition MTBDD (native, no cube enumeration)."""
+        self._c_nfa.project_variable_away(<BDDVAR> var)
 
     def perform_pad_closure(self):
         try:
