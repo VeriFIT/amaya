@@ -184,6 +184,15 @@ argparser.add_argument('--use-dpllt-automata',
                              'Cannot be combined with --shard or --use-toplevel-sat. Requires python-sat.\n'
                              'See docs/DPLLT_WITH_AUTOMATA.md.'))
 
+argparser.add_argument('--expand-ite-atoms-up-to',
+                       type=int,
+                       metavar='N',
+                       dest='max_ite_conditions_expanded_by_case_split',
+                       default=0,
+                       help=('(EXPERIMENTAL) Rewrite an atom whose if-then-else terms have at most N distinct\n'
+                             'conditions into a disjunction over the 2^N condition values, instead of binding a\n'
+                             'fresh existential variable per if-then-else term at the atom. Default 0: disabled.'))
+
 argparser.add_argument('--dpllt-assertion-optimizer',
                        choices=ASSERTION_OPTIMIZER_MODES,
                        dest='dpllt_assertion_optimizer',
@@ -742,6 +751,8 @@ if args.dpllt_report:
     solver_config.dpllt_automata.report = True
 
 solver_config.decide_atom_conjunctions_by_early_stopping_lazy_construction = args.early_stop_lazy_construction
+
+solver_config.preprocessing.max_ite_conditions_expanded_by_case_split = args.max_ite_conditions_expanded_by_case_split
 
 
 def get_evaluation_strategy():

@@ -4,6 +4,8 @@ from amaya.preprocessing.ite_preprocessing import (
     rewrite_ite_expressions,
 )
 
+import itertools
+
 import pytest
 
 
@@ -191,3 +193,32 @@ def _fresh_var_assignments(count: int, low: int = -20, high: int = 20):
     for value in range(low, high + 1):
         for rest in _fresh_var_assignments(count - 1, low, high):
             yield (value, *rest)
+
+
+def _contains_quantifier_or_ite(ast) -> bool:
+    if not isinstance(ast, list) or not ast:
+        return False
+    if ast[0] in ('exists', 'forall', 'ite'):
+        return True
+    return any(_contains_quantifier_or_ite(child) for child in ast[1:])
+
+
+@pytest.mark.parametrize('original_ast', [
+    ['<=', ['ite', 'A', 'x', ['ite', 'B', 'y', 'z']], ['+', 1, ['ite', 'A', 'y', 'x']]],
+    ['=', ['ite', 'A', 'x', 'y'], ['ite', 'B', 'y', 'z']],
+    # A condition containing an if-then-else term itself.
+    ['<=', 'z', ['ite', ['<=', 'x', ['ite', 'A', 'y', 3]], 'x', 'y']],
+])
+def test_rewrite_ite_expressions_case_split_is_quantifier_free_and_equivalent(original_ast):
+    rewritten_ast = rewrite_ite_expressions(original_ast, Variable_Manager(), max_ite_conditions_expanded_by_case_split=4)
+    assert not _contains_quantifier_or_ite(rewritten_ast)
+    for x, y, z in itertools.product(range(-2, 4), repeat=3):
+        for a, b in itertools.product((False, True), repeat=2):
+            env = {'x': x, 'y': y, 'z': z, 'A': a, 'B': b}
+            assert _eval(rewritten_ast, env) == _eval(original_ast, env), f'Mismatch for {env}'
+
+
+def test_rewrite_ite_expressions_case_split_respects_condition_limit():
+    original_ast = ['<=', ['ite', 'A', 'x', 'y'], ['ite', 'B', 'y', 'z']]
+    rewritten_ast = rewrite_ite_expressions(original_ast, Variable_Manager(), max_ite_conditions_expanded_by_case_split=1)
+    assert rewritten_ast[0] == 'exists'

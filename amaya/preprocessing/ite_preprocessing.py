@@ -197,7 +197,48 @@ def make_constraints_for_ite_var_values(node_ids: list[int], ite_table: ITE_Tabl
     return constraints
 
 
-def rewrite_ite_expressions(ast: Raw_AST, variable_manager: Variable_Manager) -> Raw_AST:
+def find_first_ite_condition(ast: Raw_AST) -> Raw_AST | None:
+    """ The condition of the first if-then-else term of `ast` in pre-order, or None. """
+    if not isinstance(ast, list) or not ast:
+        return None
+    if ast[0] == 'ite':
+        return ast[1]
+    for subtree in ast[1:]:
+        condition = find_first_ite_condition(subtree)
+        if condition is not None:
+            return condition
+    return None
+
+
+def select_ite_branches_for_condition(ast: Raw_AST, condition: Raw_AST, condition_value: bool) -> Raw_AST:
+    """ `ast` with every if-then-else term whose condition is syntactically `condition` replaced by the selected branch. """
+    if not isinstance(ast, list) or not ast:
+        return ast
+    if ast[0] == 'ite' and ast[1] == condition:
+        return select_ite_branches_for_condition(ast[2] if condition_value else ast[3], condition, condition_value)
+    return [select_ite_branches_for_condition(subtree, condition, condition_value) for subtree in ast]
+
+
+def expand_ite_atom_by_case_split(atom: Raw_AST) -> Raw_AST:
+    """
+    Rewrite an atom containing if-then-else terms into a quantifier-free formula by Shannon expansion:
+    `A = (c AND A[c := true]) OR (NOT c AND A[c := false])`, where `c` is the condition of the first
+    if-then-else term of `A` and `A[c := v]` selects the branch of every if-then-else term with condition
+    `c`. The atoms of the result contain no if-then-else terms; a condition `c` may still contain some,
+    inside its own atoms, and is left to the caller.
+    """
+    condition = find_first_ite_condition(atom)
+    if condition is None:
+        return atom
+    atom_if_condition_holds = expand_ite_atom_by_case_split(select_ite_branches_for_condition(atom, condition, True))
+    atom_if_condition_fails = expand_ite_atom_by_case_split(select_ite_branches_for_condition(atom, condition, False))
+    return ['or',
+            ['and', copy_ast(condition), atom_if_condition_holds],
+            ['and', ['not', copy_ast(condition)], atom_if_condition_fails]]
+
+
+def rewrite_ite_expressions(ast: Raw_AST, variable_manager: Variable_Manager,
+                            max_ite_conditions_expanded_by_case_split: int = 0) -> Raw_AST:
     if not isinstance(ast, list):
         return ast
 
@@ -210,8 +251,10 @@ def rewrite_ite_expressions(ast: Raw_AST, variable_manager: Variable_Manager) ->
         condition = ast[1]
         positive_branch, negative_branch = ast[2:]
 
-        rewritten_positive_branch = rewrite_ite_expressions(positive_branch, variable_manager)
-        rewritten_negative_branch = rewrite_ite_expressions(negative_branch, variable_manager)
+        rewritten_positive_branch = rewrite_ite_expressions(positive_branch, variable_manager,
+                                                            max_ite_conditions_expanded_by_case_split)
+        rewritten_negative_branch = rewrite_ite_expressions(negative_branch, variable_manager,
+                                                            max_ite_conditions_expanded_by_case_split)
 
         positive_branch_expr = ['and', condition, rewritten_positive_branch]
         negative_branch_expr = ['and', ['not', copy_ast(condition)], rewritten_negative_branch]
@@ -219,7 +262,8 @@ def rewrite_ite_expressions(ast: Raw_AST, variable_manager: Variable_Manager) ->
         return ret
 
     elif node_type in ('exists', 'forall'):
-        return [node_type, ast[1], rewrite_ite_expressions(ast[2], variable_manager)]
+        return [node_type, ast[1], rewrite_ite_expressions(ast[2], variable_manager,
+                                                           max_ite_conditions_expanded_by_case_split)]
 
     elif node_type in ('<=', '<', '=', '>', '>='):
         # @Note: We have to handle if-then-else expressions also inside atoms as such are not forbidden and they appear in formulae.
@@ -230,6 +274,12 @@ def rewrite_ite_expressions(ast: Raw_AST, variable_manager: Variable_Manager) ->
 
         if not cond_table.conditions:
             return ast  # There are no if-then-else expressions in the relation
+
+        # `cond_table.conditions` also counts the conditions of if-then-else terms nested in conditions.
+        if len(cond_table.conditions) <= max_ite_conditions_expanded_by_case_split:
+            # The conditions may contain if-then-else terms inside their own atoms; rewrite them as formulae.
+            return rewrite_ite_expressions(expand_ite_atom_by_case_split(ast), variable_manager,
+                                           max_ite_conditions_expanded_by_case_split)
 
         # We have a marked AST in which all of the ITE conditions were replaced with fresh (int) variables. We need to now constrain the values
         # of these variables according to ITEs
@@ -263,4 +313,5 @@ def rewrite_ite_expressions(ast: Raw_AST, variable_manager: Variable_Manager) ->
         return ['exists', ite_var_binders, ['and', marked_ast, *ite_constraints]]
         
     else:
-        return [node_type, *(rewrite_ite_expressions(subtree, variable_manager) for subtree in ast[1:])]
+        return [node_type, *(rewrite_ite_expressions(subtree, variable_manager, max_ite_conditions_expanded_by_case_split)
+                             for subtree in ast[1:])]

@@ -359,6 +359,13 @@ class PreprocessingConfig:
     use_two_vars_when_rewriting_nonlin_terms: bool = False
     """Use two variables <d> and <m> as in `K*<d> + <m> = y` when rewriting nonlinear terms."""
 
+    max_ite_conditions_expanded_by_case_split: int = 0
+    """
+    An atom whose if-then-else terms have at most this many distinct conditions is rewritten into a
+    disjunction over the condition values by Shannon expansion (`ite_preprocessing.expand_ite_atom_by_case_split`) instead of
+    being given fresh existentially bound variables. 0 disables the case split.
+    """
+
     show_preprocessed_formula: bool = False
     """Show preprocessed formula and exit; do not evaluate."""
 

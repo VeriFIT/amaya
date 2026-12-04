@@ -346,7 +346,8 @@ def preprocess_ast(ast: Raw_AST,
 
     logger.info('[Preprocessing] Rewriting if-then-else expressions.')
     variable_manager = Variable_Manager()
-    ast = rewrite_ite_expressions(ast, variable_manager)
+    ast = rewrite_ite_expressions(ast, variable_manager,
+                                  solver_config.preprocessing.max_ite_conditions_expanded_by_case_split)
 
     # The variables `rewrite_ite_expressions` introduces are existentially bound at the atom they came
     # from (see `ite_preprocessing`), so they are not formula parameters and must not be declared here.
