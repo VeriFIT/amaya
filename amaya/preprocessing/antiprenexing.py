@@ -1,7 +1,8 @@
 from collections import defaultdict
 import functools
 
-from typing import Dict, Iterable, List, Set
+from typing import Dict, Iterable, List, Optional, Set
+from amaya import logger
 from amaya.relations_structures import (
     AST_Connective,
     AST_Negation,
@@ -29,6 +30,77 @@ def get_referenced_vars(ast: ASTp_Node) -> Iterable[Var]:
             return ast.referenced_vars
 
 
+LAZY_CONSTRUCTION_MAX_VARS = 24
+""" Mirrors `amaya/parse.py:LAZY_EVALUATION_MAX_VARS`, the variable limit of `try_lazy_construct_conjunction`. """
+
+MINISCOPE_GUARD_MIN_INEQUATION_ABSOLUTE_RHS = 1000
+""" A lazily constructible block is kept flat only if some inequation has |rhs| at least this. """
+
+MINISCOPE_GUARD_MODULUS_LIMIT = 2**16
+""" A lazily constructible block is kept flat only if all its congruences have modulus below this. """
+
+
+def _find_reason_to_miniscope_lazily_constructible_block(quantif_node: AST_Quantifier) -> Optional[str]:
+    """
+    Decide whether a quantifier over a conjunction of atoms should be miniscoped, assuming that the quantifier
+    is not merged with others. The block is kept flat (None is returned) if all of the following hold:
+      - the body is a conjunction of Relation/Congruence atoms over at most LAZY_CONSTRUCTION_MAX_VARS
+        variables, so `parse.py:try_lazy_construct_conjunction` constructs it;
+      - at least two bound variables occur in the atoms and they are connected through shared atoms,
+        so miniscoping would nest quantifiers and the outer quantifier would not be lazily constructible;
+      - there is no equation;
+      - some inequation has |rhs| >= MINISCOPE_GUARD_MIN_INEQUATION_ABSOLUTE_RHS;
+      - every congruence has modulus < MINISCOPE_GUARD_MODULUS_LIMIT.
+    The lazy construction keeps only Pareto-optimal inequation constants in a macrostate
+    (`mtbdd-backend/src/lazy.cpp:find_pareto_optimal_position`); the eager intersection, projection and
+    determinization of the miniscoped form does not.
+
+    :returns: The first violated condition (the block is to be miniscoped), or None (the block is kept flat).
+    """
+    connective = quantif_node.child
+    if not (isinstance(connective, AST_Connective) and connective.type == Connective_Type.AND):
+        return 'body is not a conjunction'
+
+    atoms = connective.children
+    if not all(isinstance(child, (Relation, Congruence)) for child in atoms):
+        return 'conjunction contains a non-atom'
+
+    conjunction_vars = set(var for atom in atoms for var in atom.vars)  # type: ignore
+    if len(conjunction_vars) > LAZY_CONSTRUCTION_MAX_VARS:
+        return f'conjunction has {len(conjunction_vars)} > {LAZY_CONSTRUCTION_MAX_VARS} variables'
+
+    bound_vars_in_atoms = set(quantif_node.bound_vars).intersection(conjunction_vars)
+    if len(bound_vars_in_atoms) < 2:
+        return 'fewer than two bound variables occur in the atoms'
+
+    # Union-find over the bound variables; two bound variables are connected if they share an atom.
+    component_representative: Dict[Var, Var] = {var: var for var in bound_vars_in_atoms}
+
+    def find_representative(var: Var) -> Var:
+        while component_representative[var] != var:
+            var = component_representative[var]
+        return var
+
+    for atom in atoms:
+        atom_bound_vars = [var for var in atom.vars if var in bound_vars_in_atoms]  # type: ignore
+        for var in atom_bound_vars[1:]:
+            component_representative[find_representative(var)] = find_representative(atom_bound_vars[0])
+
+    if len(set(find_representative(var) for var in bound_vars_in_atoms)) > 1:
+        return 'bound variables are not connected through shared atoms'
+
+    if any(isinstance(atom, Relation) and atom.predicate_symbol == '=' for atom in atoms):
+        return 'conjunction contains an equation'
+
+    if any(isinstance(atom, Congruence) and atom.modulus >= MINISCOPE_GUARD_MODULUS_LIMIT for atom in atoms):
+        return f'conjunction contains a congruence with modulus >= {MINISCOPE_GUARD_MODULUS_LIMIT}'
+
+    if not any(isinstance(atom, Relation) and abs(atom.rhs) >= MINISCOPE_GUARD_MIN_INEQUATION_ABSOLUTE_RHS for atom in atoms):
+        return f'no inequation has |rhs| >= {MINISCOPE_GUARD_MIN_INEQUATION_ABSOLUTE_RHS}'
+
+    return None
+
+
 def _perform_miniscoping(quantif_node: AST_Quantifier) -> ASTp_Node:
     if isinstance(quantif_node.child, AST_Negation):
         return quantif_node
@@ -47,6 +119,17 @@ def _perform_miniscoping(quantif_node: AST_Quantifier) -> ASTp_Node:
         return quantif_node
 
     connective: AST_Connective = quantif_node.child
+
+    if connective.type == Connective_Type.AND and all(isinstance(child, (Relation, Congruence)) for child in connective.children):
+        reason_to_miniscope = _find_reason_to_miniscope_lazily_constructible_block(quantif_node)
+        bound_var_ids = [var.id for var in quantif_node.bound_vars]
+        if reason_to_miniscope is None:
+            logger.info('Miniscoping guard: keeping the block of bound vars %s with %d atoms flat (lazily constructible, '
+                        'inequations only with |rhs| >= %d).', bound_var_ids, len(connective.children),
+                        MINISCOPE_GUARD_MIN_INEQUATION_ABSOLUTE_RHS)
+            return quantif_node
+        logger.info('Miniscoping guard: miniscoping the block of bound vars %s with %d atoms: %s.',
+                    bound_var_ids, len(connective.children), reason_to_miniscope)
 
     bound_vars = set(quantif_node.bound_vars)
 
