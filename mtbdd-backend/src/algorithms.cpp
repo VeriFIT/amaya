@@ -1,5 +1,8 @@
 #include <chrono>
-#include <set>
+#include <deque>
+#include <unordered_map>
+#include <unordered_set>
+#include <vector>
 
 #include <sylvan.h>
 #include <sylvan_mtbdd.h>
@@ -54,47 +57,53 @@ NFA do_pad_closure_using_bit_sets(NFA* nfa, Bit_Set::Block_Arena_Allocator* allo
     // Whether a state belongs to the frontier matters only for the states that have a transition into it.
     // States without incoming transitions (typically the initial state, whose transitions also carry the
     // Bool tracks) are therefore left out of the fixpoint, which keeps those tracks out of the frontier MTBDD.
-    std::set<State> states_with_incoming_transitions;
+    std::unordered_map<State, std::vector<State>> predecessors;
     for (auto& [origin, state_mtbdd]: nfa->transitions) {
-        std::set<State> post = nfa->get_state_post(origin);
-        states_with_incoming_transitions.insert(post.begin(), post.end());
+        for (State successor : nfa->get_state_post(origin)) predecessors[successor].push_back(origin);
+    }
+    auto has_incoming_transitions = [&predecessors](State state) { return predecessors.count(state) > 0; };
+
+    // Worklist fixpoint: a state can enter the frontier (for some symbol) only after one of its successors
+    // did, so a state is (re)applied only when the application of one of its successors changed the frontier.
+    std::deque<State> worklist;
+    std::unordered_set<State> states_in_worklist;
+    for (State final_state : nfa->final_states) {
+        auto predecessors_it = predecessors.find(final_state);
+        if (predecessors_it == predecessors.end()) continue;
+        for (State predecessor : predecessors_it->second) {
+            if (has_incoming_transitions(predecessor) && states_in_worklist.insert(predecessor).second) {
+                worklist.push_back(predecessor);
+            }
+        }
     }
 
-    bool was_frontier_modified = true;
-    while (was_frontier_modified) {
+    g_pad_closure_stats.frontier_passes += 1;
+    while (!worklist.empty()) {
         AMAYA_CHECK_INTERRUPT();
 
-        MTBDD this_iter_start_frontier = frontier;  // Frontier created at the end of this iteration
-        MTBDD this_iter_end_frontier   = frontier;  // Frontier after we propagate everything in this iteration
+        State origin = worklist.front();
+        worklist.pop_front();
+        states_in_worklist.erase(origin);
 
-        sylvan::mtbdd_ref(this_iter_start_frontier);
-        sylvan::mtbdd_ref(this_iter_end_frontier);
+        g_pad_closure_stats.frontier_applies += 1;
+        MTBDD extended_frontier = mtbdd_applyp(nfa->transitions.at(origin),
+                                               frontier,
+                                               origin,
+                                               TASK(build_pad_closure_bit_set_fronier_op),
+                                               AMAYA_EXTEND_FRONTIER_OP_ID);
+        if (extended_frontier == frontier) continue;
 
-        g_pad_closure_stats.frontier_passes += 1;
-
-        for (auto& [origin, state_mtbdd]: nfa->transitions) {
-            if (!states_with_incoming_transitions.count(origin)) continue;
-            g_pad_closure_stats.frontier_applies += 1;
-            MTBDD tmp_frontier = mtbdd_applyp(state_mtbdd,
-                                              this_iter_end_frontier,
-                                              origin,
-                                              TASK(build_pad_closure_bit_set_fronier_op),
-                                              AMAYA_EXTEND_FRONTIER_OP_ID);
-
-            sylvan::mtbdd_ref(tmp_frontier);
-            sylvan::mtbdd_deref(this_iter_end_frontier);
-
-            this_iter_end_frontier = tmp_frontier;
-        }
-
-        was_frontier_modified = (this_iter_end_frontier != this_iter_start_frontier);
-
-        // frontier, start_frontier, end_frontier are all referenced
+        sylvan::mtbdd_ref(extended_frontier);
         sylvan::mtbdd_deref(frontier);
-        frontier = this_iter_end_frontier;
-        sylvan::mtbdd_deref(this_iter_start_frontier);
-        // Only end_frontier is now referenced, and it is assigned above to fronier --->
-        // only frontier is referenced
+        frontier = extended_frontier;
+
+        auto predecessors_it = predecessors.find(origin);
+        if (predecessors_it == predecessors.end()) continue;
+        for (State predecessor : predecessors_it->second) {
+            if (has_incoming_transitions(predecessor) && states_in_worklist.insert(predecessor).second) {
+                worklist.push_back(predecessor);
+            }
+        }
     }
 
     g_pad_closure_stats.frontier_seconds +=
@@ -114,7 +123,7 @@ NFA do_pad_closure_using_bit_sets(NFA* nfa, Bit_Set::Block_Arena_Allocator* allo
         // add_pad_transitions_bit_set_op adds pad transitions only from origins that are in the frontier.
         MTBDD frontier_for_state = frontier;
         sylvan::mtbdd_ref(frontier_for_state);
-        if (!states_with_incoming_transitions.count(state)) {
+        if (!has_incoming_transitions(state)) {
             MTBDD extended_frontier = mtbdd_applyp(state_transition_mtbdd,
                                                    frontier,
                                                    state,
