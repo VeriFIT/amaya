@@ -372,7 +372,7 @@ def determinize_nfa_pruned_by_simulation(PyNFA nfa, u64 max_states):
     del result._c_nfa
     result._c_nfa = NULL
     try:
-        result._c_nfa = new NFA(c_determinize_nfa_pruned_by_simulation(nfa._c_nfa[0], max_states))
+        result._c_nfa = new NFA(move(c_determinize_nfa_pruned_by_simulation(nfa._c_nfa[0], max_states)))
     except RuntimeError as err:
         _reraise_interrupt(err)
     return result
@@ -383,7 +383,7 @@ def reduce_nfa_by_forward_simulation(PyNFA nfa, u64 max_states, bint minimize_if
     del result._c_nfa
     result._c_nfa = NULL
     try:
-        result._c_nfa = new NFA(c_reduce_nfa_by_forward_simulation(nfa._c_nfa[0], max_states, minimize_if_deterministic))
+        result._c_nfa = new NFA(move(c_reduce_nfa_by_forward_simulation(nfa._c_nfa[0], max_states, minimize_if_deterministic)))
     except RuntimeError as err:
         _reraise_interrupt(err)
     return result
