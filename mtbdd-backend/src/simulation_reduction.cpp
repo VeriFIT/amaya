@@ -5,46 +5,45 @@
 
 #include <algorithm>
 #include <functional>
-#include <optional>
 #include <utility>
 #include <vector>
 
 using sylvan::MTBDD;
 
 /*
-Reduction of an NFA by the maximal forward direct simulation `<=` (Bustan and Grumberg; the
-pruning step is `P(id, <)` of Mayr and Clemente, "Advanced automata minimization", POPL 2013):
+Subset construction with macrostates pruned by the maximal forward direct simulation `<=` (Bustan and
+Grumberg; the pruning is that of Mayr and Clemente, "Advanced automata minimization", POPL 2013):
 
     p <= q  iff  (p final implies q final) and for every symbol a and every a-successor p' of p
                  there is an a-successor q' of q with p' <= q'.
 
-Every state `q` with `p <= q` accepts a superset of the words `p` accepts. `reduce_nfa_by_forward_simulation`
-applies, in this order, five language-preserving steps:
+Every state `q` with `p <= q` accepts a superset of the words `p` accepts. `determinize_nfa_pruned_by_simulation`
+applies, in this order:
 
-On a deterministic automaton (at most one initial state and one destination per state and symbol),
-simulation coincides with language inclusion and minimization is the reduction to apply: such an
-automaton is minimized if `minimize_if_deterministic` is set and returned unchanged otherwise.
+| Step                       | Effect                                                                                                                                                                                                             |
+| -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| useless states             | remove states from which no final state is reachable (`remove_nonfinishing_states`)                                                                                                                                |
+| bisimulation               | merge every class of bisimilar states into its smallest state (`quotient_by_bisimulation`); computed by partition refinement without the relation, it shrinks the input of the quadratic simulation                |
+| simulation                 | compute the relation over the states of the quotient (`compute_forward_simulation`)                                                                                                                                |
+| pruned subset construction | `determinize_nfa_with_macrostate_pruning`; every macrostate replaces each member by the smallest state simulation-equivalent to it, then drops each member `p` for which another member `q` has `p < q` (strictly) |
 
-| Step | Rewrite |
-| --- | --- |
-| useless states | remove states from which no final state is reachable (`remove_nonfinishing_states`) |
-| bisimulation | merge every class of bisimilar states into its smallest state (`quotient_by_bisimulation`); cheap, and it shrinks the input of the quadratic simulation |
-| quotient | merge every class of simulation-equivalent states (`p <= q` and `q <= p`) into its smallest state |
-| pruning | drop a destination `s` of a transition (and an initial state `s`) if the same set contains a `t` with `s < t` (strictly) |
-| unreachable states | remove states not reachable from an initial state |
+The pruning does not change the union of the languages of a macrostate's members, so the DFA accepts the
+language of the input. Replacing a member by its class representative gives the macrostates the subset
+construction of the quotient by simulation equivalence would produce, without building the quotient's
+transition MTBDDs. Every dropped member is simulated by a kept member, and the relation is transitive, so
+pruning the destination sets of transitions before the subset construction would not change the pruned
+macrostates; it is not done.
+
+A deterministic input (at most one initial state and one destination per state and symbol) has macrostates
+with at most one member and is passed to `determinize_nfa` directly.
 
 The relation is a bit matrix over the states, refined downwards from `p final implies q final` until
 it is a fixpoint (`compute_forward_simulation`). A pair is checked by
 `Simulation_Context::is_transition_mtbdd_simulated`, a joint
 traversal of the two transition MTBDDs that compares the destination sets at every pair of leaves,
 so no MTBDD is built while the relation is computed. The matrix has |Q|^2 bits and every pass
-checks every pair still in the relation; automata with more than `max_states` states (after the first step) skip the
-relation and keep only the first step.
-
-`determinize_nfa_pruned_by_simulation` keeps the relation of the reduction and passes the subset construction a
-pruning of every macrostate: a member `p` is dropped if another member `q` has `p < q`, or `p` and `q` are
-equivalent and `q` is the smaller state. The reduction preserves the language of every remaining state, so the
-relation still implies language inclusion among them, and the union of the members' languages is unchanged.
+checks every pair still in the relation; automata with more than `max_states` states (after removing useless
+states) skip the relation and are determinized without pruning.
 */
 
 struct Simulation_Relation {
@@ -213,47 +212,6 @@ static Simulation_Relation compute_forward_simulation(const NFA& nfa, const std:
     return relation;
 }
 
-struct Simulation_Quotient_Info {
-    const std::unordered_map<State, State>& representative_of_state;
-    const State_Indexer& state_indexer;
-    const Simulation_Relation& relation;
-
-    /* Representatives of `states`, without those strictly simulated by another representative among them. */
-    std::vector<State> rename_and_prune(const std::vector<State>& states) const {
-        std::vector<State> representatives;
-        for (State state : states) representatives.push_back(representative_of_state.at(state));
-        std::sort(representatives.begin(), representatives.end());
-        representatives.erase(std::unique(representatives.begin(), representatives.end()), representatives.end());
-
-        std::vector<State> maximal_representatives;
-        for (State candidate : representatives) {
-            s64 candidate_index = state_indexer.get_index(candidate);
-            bool is_strictly_simulated = false;
-            for (State other : representatives) {
-                // Distinct representatives are not simulation-equivalent, so `candidate <= other` is strict.
-                if (other != candidate && relation.contains(candidate_index, state_indexer.get_index(other))) {
-                    is_strictly_simulated = true;
-                    break;
-                }
-            }
-            if (!is_strictly_simulated) maximal_representatives.push_back(candidate);
-        }
-        return maximal_representatives;
-    }
-};
-
-TASK_DECL_2(MTBDD, rename_and_prune_destinations_by_simulation_op, MTBDD, size_t);
-TASK_IMPL_2(MTBDD, rename_and_prune_destinations_by_simulation_op, MTBDD, dd, size_t, param) {
-    if (dd == sylvan::mtbdd_false) return sylvan::mtbdd_false;
-    if (!sylvan::mtbdd_isleaf(dd)) return sylvan::mtbdd_invalid;
-
-    auto quotient_info = reinterpret_cast<const Simulation_Quotient_Info*>(param);
-    auto old_leaf_contents = reinterpret_cast<Transition_Destination_Set*>(sylvan::mtbdd_getvalue(dd));
-    Transition_Destination_Set new_leaf_contents(quotient_info->rename_and_prune(old_leaf_contents->destination_set));
-    if (new_leaf_contents.destination_set.empty()) return sylvan::mtbdd_false;
-    return make_set_leaf(&new_leaf_contents);
-}
-
 static void collect_largest_destination_set_size_rec(MTBDD node, std::unordered_set<MTBDD>& visited, u64& largest_size) {
     if (node == sylvan::mtbdd_false || !visited.insert(node).second) return;
     if (sylvan::mtbdd_isleaf(node)) {
@@ -309,9 +267,9 @@ partition into final and nonfinal states, a state's signature is its block toget
 MTBDD with every destination replaced by the smallest state of the destination's block (MTBDDs are
 canonical, so equal signatures are equal handles); blocks are refined until their number is stable. Every
 block is merged into its smallest state. Bisimilar states are simulation-equivalent, so the quotient
-keeps every simulation-equivalence class that matters to `reduce_nfa_by_forward_simulation`.
+is a valid input to the simulation pruning.
 */
-NFA quotient_by_bisimulation(const NFA& nfa) {
+static NFA quotient_by_bisimulation(const NFA& nfa) {
     LACE_ME;
     std::vector<State> states(nfa.states.begin(), nfa.states.end());
     std::unordered_map<State, State> block_of_state;  // the smallest state of the block
@@ -365,139 +323,67 @@ NFA quotient_by_bisimulation(const NFA& nfa) {
     return quotient;
 }
 
-/*
-The relation computed by a reduction, over the states of the automaton it was computed on (a superset of the
-states of the reduced automaton, whose per-state languages it preserves).
-*/
-struct Computed_Simulation {
-    std::vector<State> state_of_index;
-    State_Indexer state_indexer;
-    Simulation_Relation relation;
-};
-
-static NFA reduce_nfa_by_forward_simulation_keeping_relation(NFA& nfa, u64 max_states, bool minimize_if_deterministic,
-                                                             std::optional<Computed_Simulation>* computed_simulation);
-
-NFA reduce_nfa_by_forward_simulation(NFA& nfa, u64 max_states, bool minimize_if_deterministic) {
-    return reduce_nfa_by_forward_simulation_keeping_relation(nfa, max_states, minimize_if_deterministic, nullptr);
-}
-
 NFA determinize_nfa_pruned_by_simulation(NFA& nfa, u64 max_states) {
-    std::optional<Computed_Simulation> computed_simulation;
-    NFA reduced = reduce_nfa_by_forward_simulation_keeping_relation(nfa, max_states, false, &computed_simulation);
-    if (!computed_simulation.has_value()) return determinize_nfa(reduced);
-
-    const State_Indexer& state_indexer = computed_simulation->state_indexer;
-    const Simulation_Relation& relation = computed_simulation->relation;
-    std::vector<s64> member_indices;
-    std::function<void(Macrostate&)> prune_macrostate = [&](Macrostate& macrostate) {
-        if (macrostate.size() < 2) return;
-        member_indices.clear();
-        for (State member : macrostate) member_indices.push_back(state_indexer.get_index(member));
-
-        // Members are sorted, so of two equivalent members the one at the larger position is dropped. The kept
-        // members include a maximal member above every dropped one, so the union of languages is unchanged.
-        Macrostate kept_members;
-        for (u64 position = 0; position < macrostate.size(); position++) {
-            s64 index = member_indices[position];
-            bool is_member_dropped = false;
-            for (u64 other_position = 0; index >= 0 && other_position < macrostate.size() && !is_member_dropped; other_position++) {
-                s64 other_index = member_indices[other_position];
-                if (other_position == position || other_index < 0) continue;
-                if (!relation.contains(index, other_index)) continue;
-                is_member_dropped = !relation.contains(other_index, index) || other_position < position;
-            }
-            if (!is_member_dropped) kept_members.push_back(macrostate[position]);
-        }
-        macrostate.swap(kept_members);
-    };
-    return determinize_nfa_with_macrostate_pruning(reduced, &prune_macrostate);
-}
-
-static NFA reduce_nfa_by_forward_simulation_keeping_relation(NFA& nfa, u64 max_states, bool minimize_if_deterministic,
-                                                             std::optional<Computed_Simulation>* computed_simulation) {
     LACE_ME;
     Interrupt_Guard interrupt_guard;
 
-    // Simulation coincides with language inclusion on a deterministic automaton; minimization reduces it.
-    if (is_nfa_deterministic(nfa)) {
-        if (!minimize_if_deterministic) return NFA(nfa);
-        // minimize_hopcroft expects a complete DFA; determinize_nfa completes it with a trap state.
-        NFA complete_dfa = determinize_nfa(nfa);
-        return minimize_hopcroft(complete_dfa);
-    }
+    if (is_nfa_deterministic(nfa)) return determinize_nfa(nfa);
 
     NFA useful_nfa(nfa);
     remove_nonfinishing_states(useful_nfa);
     if (useful_nfa.initial_states.empty()) {
         // No initial state reaches a final state: the empty language, as one initial nonfinal state.
-        return NFA(nfa.vars, nfa.var_count, {0}, {}, {0});
+        NFA empty_language_nfa(nfa.vars, nfa.var_count, {0}, {}, {0});
+        return determinize_nfa(empty_language_nfa);
     }
-    if (useful_nfa.final_states.empty() || (max_states > 0 && useful_nfa.states.size() > max_states)) {
-        return useful_nfa;
-    }
+    if (max_states > 0 && useful_nfa.states.size() > max_states) return determinize_nfa(useful_nfa);
 
     // The relation compares pairs of states; merging bisimilar states first is cheap and shrinks it.
-    useful_nfa = quotient_by_bisimulation(useful_nfa);
+    NFA bisimulation_quotient = quotient_by_bisimulation(useful_nfa);
 
-    std::vector<State> state_of_index(useful_nfa.states.begin(), useful_nfa.states.end());
+    std::vector<State> state_of_index(bisimulation_quotient.states.begin(), bisimulation_quotient.states.end());
     State_Indexer state_indexer(state_of_index);
-    Simulation_Relation relation = compute_forward_simulation(useful_nfa, state_of_index, state_indexer);
+    Simulation_Relation relation = compute_forward_simulation(bisimulation_quotient, state_of_index, state_indexer);
 
-    // States are visited in increasing order, so every class is represented by its smallest state.
-    std::unordered_map<State, State> representative_of_state;
-    for (u64 index = 0; index < state_of_index.size(); index++) {
-        State state = state_of_index[index];
-        if (representative_of_state.contains(state)) continue;
-        representative_of_state[state] = state;
-        for (u64 other_index = index + 1; other_index < state_of_index.size(); other_index++) {
-            State other = state_of_index[other_index];
-            if (!representative_of_state.contains(other)
+    // Indices are visited in increasing order, so every class is represented by its smallest state.
+    const u64 state_count = state_of_index.size();
+    std::vector<u64> representative_index_of_index(state_count, state_count);
+    for (u64 index = 0; index < state_count; index++) {
+        if (representative_index_of_index[index] != state_count) continue;
+        representative_index_of_index[index] = index;
+        for (u64 other_index = index + 1; other_index < state_count; other_index++) {
+            if (representative_index_of_index[other_index] == state_count
                 && relation.contains(index, other_index) && relation.contains(other_index, index)) {
-                representative_of_state[other] = state;
+                representative_index_of_index[other_index] = index;
             }
         }
     }
 
-    Simulation_Quotient_Info quotient_info = {.representative_of_state = representative_of_state,
-                                              .state_indexer = state_indexer, .relation = relation};
-    NFA quotient(useful_nfa.vars, useful_nfa.var_count);
-    std::vector<State> initial_states(useful_nfa.initial_states.begin(), useful_nfa.initial_states.end());
-    for (State initial_state : quotient_info.rename_and_prune(initial_states)) quotient.initial_states.insert(initial_state);
-
-    const u64 operation_id = get_next_operation_id();
-    for (State state : useful_nfa.states) {
-        if (representative_of_state.at(state) != state) continue;
-        quotient.states.insert(state);
-        if (useful_nfa.final_states.contains(state)) quotient.final_states.insert(state);
-
-        using namespace sylvan;  // mtbdd_uapplyp is a macro
-        MTBDD renamed_transitions = mtbdd_uapplyp(get_transitions_of_state(useful_nfa, state),
-                                                  TASK(rename_and_prune_destinations_by_simulation_op),
-                                                  operation_id, reinterpret_cast<size_t>(&quotient_info));
-        if (renamed_transitions != mtbdd_false) {
-            mtbdd_ref(renamed_transitions);
-            quotient.transitions[state] = renamed_transitions;
+    std::vector<u64> representative_indices;
+    std::function<void(Macrostate&)> prune_macrostate = [&](Macrostate& macrostate) {
+        // Every member is a state of bisimulation_quotient, so every member has an index.
+        representative_indices.clear();
+        for (State member : macrostate) {
+            representative_indices.push_back(representative_index_of_index[state_indexer.get_index(member)]);
         }
-    }
+        // state_of_index is increasing, so the kept members stay sorted.
+        std::sort(representative_indices.begin(), representative_indices.end());
+        representative_indices.erase(std::unique(representative_indices.begin(), representative_indices.end()),
+                                     representative_indices.end());
 
-    std::set<State> reachable_states = quotient.initial_states;
-    std::vector<State> frontier(reachable_states.begin(), reachable_states.end());
-    while (!frontier.empty()) {
-        State state = frontier.back();
-        frontier.pop_back();
-        for (State successor : quotient.get_state_post(state)) {
-            if (reachable_states.insert(successor).second) frontier.push_back(successor);
+        // Distinct representatives are not simulation-equivalent, so `index <= other_index` is strict.
+        Macrostate kept_members;
+        for (u64 index : representative_indices) {
+            bool is_strictly_simulated = false;
+            for (u64 other_index : representative_indices) {
+                if (other_index != index && relation.contains(index, other_index)) {
+                    is_strictly_simulated = true;
+                    break;
+                }
+            }
+            if (!is_strictly_simulated) kept_members.push_back(state_of_index[index]);
         }
-    }
-    std::set<State> unreachable_states;
-    std::set_difference(quotient.states.begin(), quotient.states.end(), reachable_states.begin(), reachable_states.end(),
-                        std::inserter(unreachable_states, unreachable_states.begin()));
-    if (!unreachable_states.empty()) quotient.remove_states(unreachable_states);
-    if (computed_simulation != nullptr) {
-        computed_simulation->emplace(Computed_Simulation{.state_of_index = std::move(state_of_index),
-                                                         .state_indexer = std::move(state_indexer),
-                                                         .relation = std::move(relation)});
-    }
-    return quotient;
+        macrostate.swap(kept_members);
+    };
+    return determinize_nfa_with_macrostate_pruning(bisimulation_quotient, &prune_macrostate);
 }

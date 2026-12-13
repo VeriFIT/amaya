@@ -291,21 +291,12 @@ NFA determinize_nfa_with_macrostate_pruning(NFA& nfa, const std::function<void(M
 NFA minimize_hopcroft(NFA& nfa);
 
 /*
-Removes useless states, merges simulation-equivalent states, prunes destinations strictly simulated by
-another destination of the same transition, and removes unreachable states, using the maximal forward
-direct simulation (see src/simulation_reduction.cpp). The result accepts the same language and is an
-NFA, except for a deterministic `nfa`, which is minimized (a complete minimal DFA) if
-`minimize_if_deterministic` is set and returned unchanged otherwise. With `max_states` > 0, an automaton with more states (after removing useless states) is returned
-with only the useless states removed.
-*/
-NFA reduce_nfa_by_forward_simulation(NFA& nfa, u64 max_states, bool minimize_if_deterministic);
-
-/*
-reduce_nfa_by_forward_simulation (without minimization) followed by the subset construction, in which every
-macrostate drops each member whose language is included in that of another member (by the simulation relation
-computed during the reduction; of two simulation-equivalent members the larger state is dropped). The result is
-a complete DFA accepting the language of `nfa`, in general not minimal. Without a relation (a deterministic
-`nfa`, or more than `max_states` states), it is determinize_nfa of the reduced automaton.
+The subset construction of determinize_nfa, in which every macrostate replaces each member by the smallest
+simulation-equivalent state and drops each member whose language is strictly included in that of another
+member, by the maximal forward direct simulation computed after removing useless states and merging bisimilar
+states (see src/simulation_reduction.cpp). The result is a complete DFA accepting the language of `nfa`, in general not
+minimal. A deterministic `nfa`, or one with more than `max_states` > 0 states after removing useless states,
+is determinized without pruning.
 */
 NFA determinize_nfa_pruned_by_simulation(NFA& nfa, u64 max_states);
 
