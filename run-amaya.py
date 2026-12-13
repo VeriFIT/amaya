@@ -358,25 +358,18 @@ argparser.add_argument('-m',
                        default=None,
                        help='Minimize the automatons eagerly using the specified minimization algorithm.')
 
-argparser.add_argument('--reduce-by-simulation-before-determinization',
+argparser.add_argument('--prune-macrostates-by-simulation',
                        action='store_true',
                        default=False,
-                       dest='reduce_by_simulation_before_determinization',
-                       help='(Experimental) Requires -m MTBDD. Before every determinization, reduce the NFA by the maximal\n'
-                            'forward direct simulation: remove useless states, merge simulation-equivalent states and prune\n'
-                            'destinations strictly simulated by another destination of the same transition.')
-argparser.add_argument('--reduce-by-simulation-before-projection',
-                       action='store_true',
-                       default=False,
-                       dest='reduce_by_simulation_before_projection',
-                       help='(Experimental) Requires -m MTBDD. Before projecting the variables of a quantifier, minimize\n'
-                            'the automaton of its body if it is deterministic, and reduce it by the maximal forward direct\n'
-                            'simulation otherwise.')
-argparser.add_argument('--simulation-reduction-max-states',
+                       dest='prune_macrostates_by_simulation',
+                       help='(Experimental) Requires -m MTBDD. In every determinization, drop from every macrostate\n'
+                            'each member whose language is included in that of another member, by the maximal forward\n'
+                            'direct simulation.')
+argparser.add_argument('--simulation-max-states',
                        type=int,
                        default=4000,
-                       dest='simulation_reduction_max_states',
-                       help='Skip the simulation reduction for automata with more states (0 = no limit). Default: 4000.')
+                       dest='simulation_max_states',
+                       help='Determinize automata with more states without the simulation (0 = no limit). Default: 4000.')
 
 argparser.add_argument('--shard',
                        dest='sharding_enabled',
@@ -694,9 +687,8 @@ elif args.minimization_method == 'brzozowski':
 elif 'fast' not in args:
     solver_config.minimization_method = MinimizationAlgorithms.NONE
 
-solver_config.backend.reduce_by_simulation_before_determinization = args.reduce_by_simulation_before_determinization
-solver_config.backend.reduce_by_simulation_before_projection = args.reduce_by_simulation_before_projection
-solver_config.backend.simulation_reduction_max_states = args.simulation_reduction_max_states
+solver_config.backend.prune_macrostates_by_simulation = args.prune_macrostates_by_simulation
+solver_config.backend.simulation_max_states = args.simulation_max_states
 
 solver_config.optimizations.allow_sharding = args.sharding_enabled
 
