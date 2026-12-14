@@ -38,6 +38,20 @@ class BackendConfig(object):
     mtbdd-backend/src/lazy.cpp) always uses bit sets.
     """
 
+    prune_macrostates_by_simulation: bool = False
+    """
+    (EXPERIMENTAL, disabled by default) In `MTBDD_NFA.determinize`, drop from every macrostate each member
+    whose language is included in that of another member, by the maximal forward direct simulation
+    (`libamaya.determinize_nfa_pruned_by_simulation`, see mtbdd-backend/src/simulation_reduction.cpp). The
+    resulting DFA accepts the same language and is in general not minimal.
+    """
+
+    simulation_max_states: int = 4000
+    """
+    Automata with more states than this (after removing useless states) are determinized without the
+    simulation: the relation has |Q|^2 bits and its first pass checks every pair of states. 0 means no limit.
+    """
+
 
 @dataclass
 class OptimizationsConfig:

@@ -358,6 +358,19 @@ argparser.add_argument('-m',
                        default=None,
                        help='Minimize the automatons eagerly using the specified minimization algorithm.')
 
+argparser.add_argument('--prune-macrostates-by-simulation',
+                       action='store_true',
+                       default=False,
+                       dest='prune_macrostates_by_simulation',
+                       help='(Experimental) Requires -m MTBDD. In every determinization, drop from every macrostate\n'
+                            'each member whose language is included in that of another member, by the maximal forward\n'
+                            'direct simulation.')
+argparser.add_argument('--simulation-max-states',
+                       type=int,
+                       default=4000,
+                       dest='simulation_max_states',
+                       help='Determinize automata with more states without the simulation (0 = no limit). Default: 4000.')
+
 argparser.add_argument('--shard',
                        dest='sharding_enabled',
                        action='store_true',
@@ -673,6 +686,9 @@ elif args.minimization_method == 'brzozowski':
         sys.exit(1)
 elif 'fast' not in args:
     solver_config.minimization_method = MinimizationAlgorithms.NONE
+
+solver_config.backend.prune_macrostates_by_simulation = args.prune_macrostates_by_simulation
+solver_config.backend.simulation_max_states = args.simulation_max_states
 
 solver_config.optimizations.allow_sharding = args.sharding_enabled
 

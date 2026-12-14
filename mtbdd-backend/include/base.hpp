@@ -7,6 +7,7 @@
 #define INTERSECTION_REMOVE_NONFINISHING_STATES 0
 
 #include <chrono>
+#include <functional>
 #include <iostream>
 #include <vector>
 #include <set>
@@ -233,7 +234,27 @@ NFA compute_nfa_intersection(NFA& left, NFA& right);
 void remove_nonfinishing_states(NFA& nfa);
 std::set<State> compute_states_reaching_set(const NFA& nfa, const std::set<State>& states_to_reach);
 NFA determinize_nfa(NFA& nfa);
+
+/*
+The subset construction of determinize_nfa, with `prune_macrostate` (if not null) applied to every macrostate,
+the initial one included, before it is looked up among the known macrostates. The result accepts the language
+of `nfa` if pruning never changes the union of the languages of a macrostate's members.
+*/
+NFA determinize_nfa_with_macrostate_pruning(NFA& nfa, const std::function<void(Macrostate&)>* prune_macrostate);
+
 NFA minimize_hopcroft(NFA& nfa);
+
+/*
+The subset construction of determinize_nfa, in which every macrostate replaces each member by the smallest
+simulation-equivalent state and drops each member whose language is strictly included in that of another
+member, by the maximal forward direct simulation computed after removing useless states and merging bisimilar
+states (see src/simulation_reduction.cpp). The result is a complete DFA accepting the language of `nfa`, in general not
+minimal. A deterministic `nfa`, or one with more than `max_states` > 0 states after removing useless states,
+is determinized without pruning.
+*/
+NFA determinize_nfa_pruned_by_simulation(NFA& nfa, u64 max_states);
+
+void collect_reachable_states_from_mtbdd_leaves(sylvan::MTBDD root, std::set<State>& output);
 
 /*
 Renames the automaton's tracks (MTBDD variables) according to `renaming` (old var id -> new var id;
