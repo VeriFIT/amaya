@@ -10,6 +10,7 @@
 #include <iostream>
 #include <vector>
 #include <set>
+#include <stdexcept>
 #include <unordered_map>
 #include <unordered_set>
 #include <string>
@@ -100,19 +101,20 @@ enum NFA_Flags {
 
 
 /*
-The states of an NFA are 0, 1, ..., state_count - 1; the automaton stores only their number. Every
-operation returns an NFA with this numbering: a state is numbered when it is created, and removing
-states renumbers the remaining ones (NFA::remove_states).
+The states of an NFA are 0, 1, ..., state_count() - 1. `transitions[state]` is the transition MTBDD of `state`
+(mtbdd_false if it has no outgoing transitions), so the number of states is the size of `transitions`. Every
+operation returns an NFA with this numbering: a state is numbered when it is created, and removing states
+renumbers the remaining ones (NFA::remove_states).
 
-The Python side uses an NFA also as a container of transitions while it assembles an automaton from
-arbitrary integers (amaya/mtbdd_transitions.py:MTBDDTransitionFn); such an NFA is renumbered by
-NFA::rename_states before it is passed to any operation.
+The Python side uses an NFA also as a container of transitions while it assembles an automaton
+(amaya/mtbdd_transitions.py:MTBDDTransitionFn); its states are non-negative integers, possibly with gaps
+(states without transitions), and the container is renumbered by NFA::rename_states before it is passed to
+any operation.
 */
 struct NFA {
-    u64 state_count = 0;
     set<State> final_states;
     set<State> initial_states;
-    unordered_map<State, sylvan::MTBDD> transitions;
+    std::vector<sylvan::MTBDD> transitions;  // Indexed by state; every entry holds a reference
     u64 flags = 0u;
 
     sylvan::BDDSET vars;
@@ -122,19 +124,19 @@ struct NFA {
         u64 var_count = 0,
         u64 state_count = 0,
         std::set<State>&& final_states={},
-        std::set<State>&& initial_states={}) : state_count(state_count), final_states(final_states), initial_states(initial_states), transitions({}), vars(vars), var_count(var_count) {
+        std::set<State>&& initial_states={}) : final_states(final_states), initial_states(initial_states), transitions(state_count, sylvan::mtbdd_false), vars(vars), var_count(var_count) {
         sylvan::mtbdd_ref(vars);
     };
 
-    NFA(const NFA& other) : state_count(other.state_count), final_states(other.final_states), initial_states(other.initial_states), transitions(other.transitions), vars(other.vars), var_count(other.var_count) {
+    NFA(const NFA& other) : final_states(other.final_states), initial_states(other.initial_states), transitions(other.transitions), vars(other.vars), var_count(other.var_count) {
         sylvan::mtbdd_ref(vars);
-        for (auto& [state, mtbdd] : transitions) sylvan::mtbdd_ref(mtbdd);
+        for (sylvan::MTBDD state_transitions : transitions) sylvan::mtbdd_ref(state_transitions);
     }
 
     // Takes over `other`'s states, transitions and the references it holds; `other` is left as an empty
     // NFA over no variables, holding no references. The Cython wrapper moves every NFA a backend
     // function returns into the heap-allocated NFA of its PyNFA (`move` in wrapper/base.pyx).
-    NFA(NFA&& other) : state_count(other.state_count), final_states(std::move(other.final_states)),
+    NFA(NFA&& other) : final_states(std::move(other.final_states)),
                        initial_states(std::move(other.initial_states)), transitions(std::move(other.transitions)),
                        flags(other.flags), vars(other.vars), var_count(other.var_count) {
         other.release_into_empty_nfa();
@@ -143,9 +145,8 @@ struct NFA {
     NFA& operator=(NFA&& other) {
         if (this == &other) return *this;
         sylvan::mtbdd_deref(this->vars);
-        for (auto& [state, mtbdd] : this->transitions) sylvan::mtbdd_deref(mtbdd);
+        for (sylvan::MTBDD state_transitions : this->transitions) sylvan::mtbdd_deref(state_transitions);
 
-        this->state_count    = other.state_count;
         this->initial_states = std::move(other.initial_states);
         this->final_states   = std::move(other.final_states);
         this->transitions    = std::move(other.transitions);
@@ -159,7 +160,6 @@ struct NFA {
 
     /** Forget the states, transitions and variables without dereferencing them; their references were moved out. */
     void release_into_empty_nfa() {
-        state_count = 0;
         initial_states.clear();
         final_states.clear();
         transitions.clear();
@@ -170,9 +170,8 @@ struct NFA {
 
     NFA& operator=(const NFA& other) {
         sylvan::mtbdd_deref(this->vars);
-        for (auto& [state, mtbdd] : this->transitions) sylvan::mtbdd_deref(mtbdd);
+        for (sylvan::MTBDD state_transitions : this->transitions) sylvan::mtbdd_deref(state_transitions);
 
-        this->state_count    = other.state_count;
         this->initial_states = other.initial_states;
         this->final_states   = other.final_states;
         this->vars           = other.vars;
@@ -180,13 +179,41 @@ struct NFA {
         this->transitions    = other.transitions;
 
         sylvan::mtbdd_ref(this->vars);
-        for (auto& [state, mtbdd] : this->transitions) sylvan::mtbdd_ref(mtbdd);
+        for (sylvan::MTBDD state_transitions : this->transitions) sylvan::mtbdd_ref(state_transitions);
         return *this;
     }
 
     ~NFA() {
         sylvan::mtbdd_deref(vars);
-        for (auto& [state, mtbdd] : transitions) sylvan::mtbdd_deref(mtbdd);
+        for (sylvan::MTBDD state_transitions : transitions) sylvan::mtbdd_deref(state_transitions);
+    }
+
+    u64 state_count() const {
+        return transitions.size();
+    }
+
+    /** Set the number of states; added states have no transitions, removed ones release theirs. */
+    void set_state_count(u64 new_state_count) {
+        for (u64 state = new_state_count; state < transitions.size(); state++) sylvan::mtbdd_deref(transitions[state]);
+        transitions.resize(new_state_count, sylvan::mtbdd_false);
+    }
+
+    /** Make `state` a state of this NFA by extending the numbering 0, ..., state_count() - 1 up to `state`. */
+    void include_state(State state) {
+        if (state < 0) throw std::invalid_argument("NFA states are non-negative integers");
+        if (static_cast<u64>(state) >= transitions.size()) set_state_count(static_cast<u64>(state) + 1);
+    }
+
+    /** Create a new state without transitions, numbered state_count(). */
+    State add_state() {
+        transitions.push_back(sylvan::mtbdd_false);
+        return static_cast<State>(transitions.size() - 1);
+    }
+
+    /** Replace the transitions of `state` (a state of this NFA) by `state_transitions`, taking over its reference. */
+    void set_state_transitions(State state, sylvan::MTBDD state_transitions) {
+        sylvan::mtbdd_deref(transitions[state]);
+        transitions[state] = state_transitions;
     }
 
     // @Cleanup: Factor out the sylvan global configuration into a context struct
@@ -230,7 +257,7 @@ struct NFA {
 
     /**
      * Remove `states_to_remove` and the transitions leading to them, and renumber the remaining states
-     * to 0, ..., state_count - 1 in their original order. Returns the new number of every old state, or
+     * to 0, ..., state_count() - 1 in their original order. Returns the new number of every old state, or
      * REMOVED_STATE.
      */
     std::vector<State> remove_states(const std::set<State>& states_to_remove);
@@ -243,20 +270,10 @@ struct NFA {
     void renumber_states(const std::vector<State>& new_state_of_old_state, u64 new_state_count);
 
     /**
-     * As renumber_states, for the states of an NFA used as a transition container (arbitrary integers,
-     * possibly negative): `new_state_of_old_state` must have an entry for every origin and destination.
+     * As renumber_states, for an NFA used as a transition container by the Python side: the states without an
+     * entry in `new_state_of_old_state` are removed.
      */
     void rename_states(const std::unordered_map<State, State>& new_state_of_old_state, u64 new_state_count);
-
-    /** Make `state` a state of this NFA by extending the numbering 0, ..., state_count - 1 up to `state`. */
-    void include_state(State state) {
-        if (state >= 0 && static_cast<u64>(state) >= state_count) state_count = static_cast<u64>(state) + 1;
-    }
-
-    /** Create a new state, numbered state_count. */
-    State add_state() {
-        return static_cast<State>(state_count++);
-    }
 
     void add_state_final(State state) {
         this->include_state(state);

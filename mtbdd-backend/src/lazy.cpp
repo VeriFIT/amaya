@@ -1142,7 +1142,9 @@ std::string NFA::show_transitions() const {
     }
 
     std::cout << "Number of states: " << transitions.size() << std::endl;
-    for (auto& [origin_state, mtbdd]: this->transitions) {
+    for (State origin_state = 0; origin_state < static_cast<State>(state_count()); origin_state++) {
+        sylvan::MTBDD mtbdd = transitions[origin_state];
+        if (mtbdd == sylvan::mtbdd_false) continue;
         show_transitions_from_state(str_builder, *this, origin_state, mtbdd);
         str_builder << std::endl;
     }
@@ -1448,14 +1450,14 @@ NFA build_nfa_with_formula_entailement(const Formula* formula, Conjunction_State
 
     // Every known macrostate is a state: it was explored or is still queued (if the exploration stopped
     // early), or it is the trap state.
-    nfa.state_count = constr_state.known_macrostates.size();
+    nfa.set_state_count(constr_state.known_macrostates.size());
 
     const u64 all_bits_dont_care_mask = static_cast<u64>(-1);
     if (constr_state.is_trap_state_needed) {
         nfa.add_transition(constr_state.trap_state_handle, constr_state.trap_state_handle, 0u, all_bits_dont_care_mask);
     }
 
-    PRINTF_DEBUG("The constructed NFA has %lu states\n", nfa.state_count);
+    PRINTF_DEBUG("The constructed NFA has %lu states\n", nfa.state_count());
     PRINT_DEBUG("Initial states: " << nfa.initial_states);
     PRINT_DEBUG("Final states: " << nfa.final_states);
 
@@ -1883,7 +1885,8 @@ void exp_macrostate(Formula2& formula, const Macrostate2* macrostate, NFA_Constr
 
     sylvan::mtbdd_deref(exploration_result);
 
-    ctx->constructed_nfa->transitions[macrostate->handle] = result;
+    ctx->constructed_nfa->include_state(macrostate->handle);
+    ctx->constructed_nfa->set_state_transitions(macrostate->handle, result);
 }
 
 void show_known_states(std::unordered_map<Macrostate2, s64>& states) {
@@ -1938,7 +1941,7 @@ NFA build_nfa_for_conjunction(Formula2& formula, Macrostate2& initial_macrostate
     }
 
     // Every known macrostate has been explored, or it is the trap state.
-    constructed_nfa.state_count = ctx.known_states.size();
+    constructed_nfa.set_state_count(ctx.known_states.size());
     if (ctx.trapstate_needed) {
         u8* symbol = new u8[constructed_nfa.var_count];
         for (s64 i = 0; i < constructed_nfa.var_count; i++) {

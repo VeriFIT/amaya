@@ -61,14 +61,9 @@ TASK_DECL_3(sylvan::MTBDD, project_variable_away_abstract_op, sylvan::MTBDD, syl
 TASK_DECL_3(sylvan::MTBDD, transitions_union_op, sylvan::MTBDD *, sylvan::MTBDD *, size_t);
 
 /**
- * Parameter of renumber_states_op (passed as a pointer): the new number of every destination state, or
- * REMOVED_STATE. Exactly one of the two renamings is set; the map is used for the arbitrary integers of an
- * NFA used as a transition container (NFA::rename_states).
+ * renumber_states_op: the parameter is a pointer to a std::vector<State> holding the new number of every
+ * old state, or REMOVED_STATE.
  */
-struct State_Renumbering {
-    const std::vector<State>*               new_state_of_old_state;      // Indexed by the old state
-    const std::unordered_map<State, State>* new_state_of_old_state_map;
-};
 TASK_DECL_2(sylvan::MTBDD, renumber_states_op, sylvan::MTBDD, size_t);
 
 TASK_DECL_3(sylvan::MTBDD, build_pad_closure_fronier_op, sylvan::MTBDD*, sylvan::MTBDD*, size_t);
