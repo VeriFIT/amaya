@@ -97,7 +97,7 @@ cdef extern from "base.hpp":
         NFA_FLAG_DETERMINISTIC
 
     cdef cppclass NFA:
-        cpp_set[State] states
+        u64 state_count
         cpp_set[State] final_states
         cpp_set[State] initial_states
         unordered_map[State, MTBDD] transitions
@@ -127,7 +127,9 @@ cdef extern from "base.hpp":
         bint find_model(vector[State]& initial_states, unordered_set[State]& final_states,
                         bint mark_states_reached_by_empty_word_as_visited, vector[vector[u8]]& model) except +
 
-        void remove_states(cpp_set[State]& states_to_remove) except +
+        vector[State] remove_states(cpp_set[State]& states_to_remove) except +
+        void rename_states(unordered_map[State, State]& new_state_of_old_state, u64 new_state_count) except +
+        void include_state(State state)
 
         void add_state_final(State state) except +
         void mark_state_final(State state) except +
@@ -190,11 +192,16 @@ cdef class PyNFA:
 
     @property
     def states(self):
-        return self._c_nfa.states
+        """The states 0, ..., state_count - 1 (see `struct NFA` in include/base.hpp)."""
+        return range(self._c_nfa.state_count)
 
-    @states.setter
-    def states(self, new_states):
-        self._c_nfa.states = <cpp_set[State]> new_states
+    @property
+    def state_count(self):
+        return self._c_nfa.state_count
+
+    @state_count.setter
+    def state_count(self, u64 new_state_count):
+        self._c_nfa.state_count = new_state_count
 
     @property
     def initial_states(self):
@@ -213,10 +220,10 @@ cdef class PyNFA:
         self._c_nfa.final_states = <cpp_set[State]> new_states
 
     def add_state(self, State state):
-        self._c_nfa.states.insert(state)
+        self._c_nfa.include_state(state)
 
     def add_state_initial(self, State state):
-        self._c_nfa.states.insert(state)
+        self._c_nfa.include_state(state)
         self._c_nfa.initial_states.insert(state)
 
     def add_state_final(self, State state):
@@ -295,8 +302,20 @@ cdef class PyNFA:
         ]
 
     def remove_states(self, states_to_remove):
+        """
+        Remove the states and renumber the remaining ones to 0, ..., state_count - 1 in their order. Returns the
+        list of the new numbers of the old states 0, ..., state_count - 1 (-1 for a removed state).
+        """
         cdef cpp_set[State] states = <cpp_set[State]> states_to_remove
-        self._c_nfa.remove_states(states)
+        return list(self._c_nfa.remove_states(states))
+
+    def rename_states(self, new_state_of_old_state, u64 new_state_count):
+        """
+        Rename the states of this transition container by the dict `new_state_of_old_state` (it must have an
+        entry for every origin and destination) and set the number of states to `new_state_count`.
+        """
+        cdef unordered_map[State, State] renaming = new_state_of_old_state
+        self._c_nfa.rename_states(renaming, new_state_count)
 
     def project_variable_away(self, var):
         """Existentially abstract the track `var` from every transition MTBDD (native, no cube enumeration)."""
@@ -325,7 +344,7 @@ cdef class PyNFA:
 
     def __repr__(self):
         return (
-            f"PyNFA(states={set(self._c_nfa.states)}, "
+            f"PyNFA(state_count={self._c_nfa.state_count}, "
             f"initial_states={set(self._c_nfa.initial_states)}, "
             f"final_states={set(self._c_nfa.final_states)}, "
             f"var_count={self._c_nfa.var_count})"

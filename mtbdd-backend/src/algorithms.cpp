@@ -11,28 +11,13 @@
 #include "../include/custom_leaf.hpp"
 #include "../include/operations.hpp"
 
-/*
-The bit sets used as the pad-closure frontier are indexed by the state number, shifted by the
-smallest state present (`Bit_Set::state_bias` - see `Bit_Set::add_state`), so a generation has to be
-sized by the *span* of state numbers present (max - min + 1), not by how many states there are. NFA
-states are arbitrary signed 64-bit values - e.g. a state built directly from a linear inequality's
-RHS is frequently negative - so the bias is what lets `state / 64` stay a non-negative index into the
-bit set at all, rather than invoking undefined behaviour (a shift by a huge/negative amount) the
-moment a negative state number shows up.
-*/
-u64 count_bits_needed_to_index_states(NFA* nfa) {
-    if (nfa->states.empty()) return 0;
-    return static_cast<u64>(*nfa->states.rbegin() - *nfa->states.begin()) + 1;
-}
-
-
 NFA do_pad_closure_using_bit_sets(NFA* nfa, Bit_Set::Block_Arena_Allocator* allocator) {
-    if (nfa->states.empty()) return *nfa;
+    if (nfa->state_count == 0) return *nfa;
 
     Interrupt_Guard interrupt_guard;
 
     g_pad_closure_stats.calls += 1;
-    g_pad_closure_stats.states_seen += nfa->states.size();
+    g_pad_closure_stats.states_seen += nfa->state_count;
     auto pad_stats_frontier_start = std::chrono::steady_clock::now();
 
     LACE_ME;
@@ -41,7 +26,8 @@ NFA do_pad_closure_using_bit_sets(NFA* nfa, Bit_Set::Block_Arena_Allocator* allo
     Pad_Closure_Info2 pad_closure_info = {};
     g_pad_closure_info = &pad_closure_info;
 
-    allocator->start_new_generation(count_bits_needed_to_index_states(nfa), *nfa->states.begin());
+    // The frontier bit sets are indexed by the state number.
+    allocator->start_new_generation(nfa->state_count);
 
     Bit_Set::Bit_Set* initial_frontier = allocator->alloc();
     for (s64 state : nfa->final_states) {
@@ -57,25 +43,25 @@ NFA do_pad_closure_using_bit_sets(NFA* nfa, Bit_Set::Block_Arena_Allocator* allo
     // Whether a state belongs to the frontier matters only for the states that have a transition into it.
     // States without incoming transitions (typically the initial state, whose transitions also carry the
     // Bool tracks) are therefore left out of the fixpoint, which keeps those tracks out of the frontier MTBDD.
-    std::unordered_map<State, std::vector<State>> predecessors;
+    std::vector<std::vector<State>> predecessors_of_state(nfa->state_count);
     for (auto& [origin, state_mtbdd]: nfa->transitions) {
-        for (State successor : nfa->get_state_post(origin)) predecessors[successor].push_back(origin);
+        for (State successor : nfa->get_state_post(origin)) predecessors_of_state[successor].push_back(origin);
     }
-    auto has_incoming_transitions = [&predecessors](State state) { return predecessors.count(state) > 0; };
+    auto has_incoming_transitions = [&predecessors_of_state](State state) { return !predecessors_of_state[state].empty(); };
 
     // Worklist fixpoint: a state can enter the frontier (for some symbol) only after one of its successors
     // did, so a state is (re)applied only when the application of one of its successors changed the frontier.
     std::deque<State> worklist;
-    std::unordered_set<State> states_in_worklist;
-    for (State final_state : nfa->final_states) {
-        auto predecessors_it = predecessors.find(final_state);
-        if (predecessors_it == predecessors.end()) continue;
-        for (State predecessor : predecessors_it->second) {
-            if (has_incoming_transitions(predecessor) && states_in_worklist.insert(predecessor).second) {
+    std::vector<bool> is_state_in_worklist(nfa->state_count, false);
+    auto push_predecessors_into_worklist = [&](State state) {
+        for (State predecessor : predecessors_of_state[state]) {
+            if (has_incoming_transitions(predecessor) && !is_state_in_worklist[predecessor]) {
+                is_state_in_worklist[predecessor] = true;
                 worklist.push_back(predecessor);
             }
         }
-    }
+    };
+    for (State final_state : nfa->final_states) push_predecessors_into_worklist(final_state);
 
     g_pad_closure_stats.frontier_passes += 1;
     while (!worklist.empty()) {
@@ -83,7 +69,7 @@ NFA do_pad_closure_using_bit_sets(NFA* nfa, Bit_Set::Block_Arena_Allocator* allo
 
         State origin = worklist.front();
         worklist.pop_front();
-        states_in_worklist.erase(origin);
+        is_state_in_worklist[origin] = false;
 
         g_pad_closure_stats.frontier_applies += 1;
         MTBDD extended_frontier = mtbdd_applyp(nfa->transitions.at(origin),
@@ -97,20 +83,14 @@ NFA do_pad_closure_using_bit_sets(NFA* nfa, Bit_Set::Block_Arena_Allocator* allo
         sylvan::mtbdd_deref(frontier);
         frontier = extended_frontier;
 
-        auto predecessors_it = predecessors.find(origin);
-        if (predecessors_it == predecessors.end()) continue;
-        for (State predecessor : predecessors_it->second) {
-            if (has_incoming_transitions(predecessor) && states_in_worklist.insert(predecessor).second) {
-                worklist.push_back(predecessor);
-            }
-        }
+        push_predecessors_into_worklist(origin);
     }
 
     g_pad_closure_stats.frontier_seconds +=
         std::chrono::duration<double>(std::chrono::steady_clock::now() - pad_stats_frontier_start).count();
     auto pad_stats_augment_start = std::chrono::steady_clock::now();
 
-    State new_final_state = *nfa->states.rbegin() + 1;
+    State new_final_state = static_cast<State>(nfa->state_count);
     g_pad_closure_info->new_final_state = new_final_state;
 
     NFA new_nfa = *nfa;
@@ -156,7 +136,7 @@ NFA do_pad_closure_using_bit_sets(NFA* nfa, Bit_Set::Block_Arena_Allocator* allo
     }
 
     if (was_any_transition_added) {
-        new_nfa.states.insert(new_final_state);
+        new_nfa.add_state();
         new_nfa.final_states.insert(new_final_state);
         PRINT_DEBUG("Added a new final state " << new_final_state << " during pad closue.");
     }

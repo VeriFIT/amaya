@@ -12,6 +12,7 @@ from typing import (
     Union,
 )
 
+from amaya import libamaya
 from amaya import logger
 from amaya.alphabet import (
     LSBF_Alphabet,
@@ -90,7 +91,7 @@ class MTBDD_NFA(NFA):
         new_initial_states = set()
 
         cnt = start_from
-        for old_s in self.states:
+        for old_s in sorted(self.states):
             rename_map[old_s] = cnt
             new_states.add(cnt)
 
@@ -268,8 +269,14 @@ class MTBDD_NFA(NFA):
             None, if the automaton has empty language.
         """
         # The search runs in C++ (`mtbdd-backend/src/base.cpp:NFA::find_model`), with the exploration
-        # order of `_find_model_in_python`, which is kept as the reference implementation.
-        return self.transition_fn._nfa.find_model(
+        # order of `_find_model_in_python`, which is kept as the reference implementation. The backend
+        # requires the states 0, ..., n - 1.
+        from amaya.mtbdd_transitions import _are_states_numbered_contiguously
+        if not _are_states_numbered_contiguously(self.states):
+            self.renumber_states(start_from=0)
+        transitions_container = self.transition_fn._nfa
+        transitions_container.state_count = max(transitions_container.state_count, len(self.states))
+        return transitions_container.find_model(
             list(self.initial_states), self.final_states,
             solver_config.solution_domain == SolutionDomain.NATURALS)
 
@@ -337,9 +344,14 @@ class MTBDD_NFA(NFA):
 
     def remove_nonfinishing_states(self):
         """
-        Remove states from which there is no reachable accepting state.
+        Remove states from which there is no reachable accepting state. The remaining states are renumbered to
+        0, ..., n - 1 in their order (`NFA::remove_states` in mtbdd-backend/src/base.cpp).
         """
         logger.debug('Removing automaton nonfinishing states.')
+        from amaya.mtbdd_transitions import _are_states_numbered_contiguously, _snapshot_pynfa
+        if not _are_states_numbered_contiguously(self.states):
+            self.renumber_states(start_from=0)
+
         mtbdd_transition_fn: MTBDDTransitionFn = self.transition_fn  # type: ignore
         adjacency_matrix = mtbdd_transition_fn.build_automaton_adjacency_matrix(self.initial_states)
 
@@ -372,16 +384,21 @@ class MTBDD_NFA(NFA):
         states_removed = self.states - states_reaching_accepting_state
 
         logger.debug(f'Removed {len(states_removed)} out of {len(self.states)}.')
-        self.transition_fn.remove_states(states_removed)
-        self.states = states_reaching_accepting_state
+        pynfa = _snapshot_pynfa(self)
+        new_state_of_old_state = pynfa.remove_states(states_removed)
+        self.transition_fn._nfa = pynfa
+        self.states = set(pynfa.states)
         # Initial states from which no final state is reachable are removed from `self.states`; keep the set of
         # initial states a subset of `self.states`.
-        self.initial_states = self.initial_states.intersection(states_reaching_accepting_state)
+        self.initial_states = {new_state_of_old_state[state] for state in self.initial_states
+                               if new_state_of_old_state[state] >= 0}
+        self.final_states = {new_state_of_old_state[state] for state in self.final_states}
 
         if not states_reaching_accepting_state:
             # In case the language of the automaton is empty keep at least 1 nonaccepting state so that functions
             # generating unique states by taking max(self.states) will not crash
             self.states.add(0)
+            pynfa.state_count = 1
 
     def minimize_hopcroft(self) -> MTBDD_NFA:
         """Minimize the underlying automaton using hopcroft's minimization algorithm."""
