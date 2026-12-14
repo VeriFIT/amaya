@@ -24,16 +24,16 @@ Bit_Set::Bit_Set* Bit_Set::add_state(Block_Arena_Allocator* allocator, const Bit
     return new_set;
 }
 
-Bit_Set::Block_Arena_Allocator Bit_Set::create_allocator_for_n_states(u64 state_cnt, u64 bit_sets_per_chunk, s64 state_bias) {
+Bit_Set::Block_Arena_Allocator Bit_Set::create_allocator_for_n_states(u64 state_cnt, u64 bit_sets_per_chunk) {
     Block_Arena_Allocator allocator(bit_sets_per_chunk);
-    if (state_cnt > 0) allocator.start_new_generation(state_cnt, state_bias);
+    if (state_cnt > 0) allocator.start_new_generation(state_cnt);
     return allocator;
 }
 
 std::ostream& Bit_Set::operator<<(std::ostream& output, const Bit_Set& bit_set) {
     output << "{";
     for (u64 i = 0; i < bit_set.capacity(); i++) {
-        State state = static_cast<State>(i) + bit_set.state_bias;
+        State state = static_cast<State>(i);
         if (bit_set.has_state(state)) {
             output << state << ", ";
         }

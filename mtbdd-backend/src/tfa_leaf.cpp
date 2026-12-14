@@ -537,7 +537,19 @@ TASK_IMPL_2(MTBDD, tfa_make_tfa_leaves_into_macrostate, MTBDD, dd, size_t, param
     auto construction_ctx = reinterpret_cast<NFA_Construction_Ctx*>(param);
 
     if (dd == mtbdd_false) {
-        construction_ctx->trapstate_needed = true;
+        if (!construction_ctx->trapstate_needed) {
+            // The trap state (the empty macrostate) is numbered when first needed, so that no number is reserved
+            // for it when it is not. If the empty macrostate is already known, it keeps its number.
+            Macrostate2 trap = {
+                .states = {},
+                .accepting = false,
+                .formula_structure = &construction_ctx->structure_info
+            };
+            auto [trap_position, was_inserted] = construction_ctx->known_states.emplace(trap, construction_ctx->known_states.size());
+            const_cast<Macrostate2*>(&trap_position->first)->handle = trap_position->second;
+            construction_ctx->trapstate_handle = trap_position->second;
+            construction_ctx->trapstate_needed = true;
+        }
         Transition_Destination_Set tds({construction_ctx->trapstate_handle});
         return make_set_leaf(&tds);
     }

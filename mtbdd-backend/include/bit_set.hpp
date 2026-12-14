@@ -21,20 +21,10 @@ namespace Bit_Set {
         u64 block_cnt;
         u64* data;
 
-        /*
-        NFA states are arbitrary signed 64-bit values (e.g. states built directly from a linear
-        inequality's RHS are frequently negative), but a bit set only has non-negative indices.
-        `state_bias` is the smallest state number present when the set's generation was opened
-        (`Block_Arena_Allocator::start_new_generation`) - every state is shifted by it before being
-        turned into an index, so `has_state`/`add_state` work for whatever range of (possibly
-        negative) state numbers the generation was sized for.
-        */
-        s64 state_bias;
-
+        // The states of an NFA are 0, ..., state_count - 1 (struct NFA), so a state is its own bit index.
         bool has_state(s64 state) const {
-            u64 biased_state = static_cast<u64>(state - this->state_bias);
-            u64 target_chunk = biased_state / 64;
-            u64 chunk_offset = biased_state % 64;
+            u64 target_chunk = static_cast<u64>(state) / 64;
+            u64 chunk_offset = static_cast<u64>(state) % 64;
 
             assert(target_chunk < this->block_cnt);
             return (this->data[target_chunk] & (1ull << chunk_offset)) > 0;
@@ -57,9 +47,8 @@ namespace Bit_Set {
         }
 
         void add_state(State state) {
-            u64 biased_state = static_cast<u64>(state - this->state_bias);
-            u64 target_chunk = biased_state / 64;
-            u64 chunk_offset = biased_state % 64;
+            u64 target_chunk = static_cast<u64>(state) / 64;
+            u64 chunk_offset = static_cast<u64>(state) % 64;
 
             assert(target_chunk < this->block_cnt);
             this->data[target_chunk] = this->data[target_chunk] | (1ull << chunk_offset);
@@ -117,7 +106,6 @@ namespace Bit_Set {
         struct Generation {
             u64 id;
             u64 block_cnt;
-            s64 state_bias;                // smallest state number this generation's sets can hold
             u64 bit_set_size;              // bytes: the header plus `block_cnt` blocks
             std::vector<u8*> chunks;
             u8* bump      = nullptr;       // next unused byte of the last chunk
@@ -179,7 +167,6 @@ namespace Bit_Set {
 
             result->generation  = current->id;
             result->block_cnt   = current->block_cnt;
-            result->state_bias  = current->state_bias;
             result->data        = reinterpret_cast<u64*>(reinterpret_cast<u8*>(result) + HEADER_SIZE);
 
             current->live_bit_sets += 1;
@@ -217,7 +204,7 @@ namespace Bit_Set {
             if (generation->live_bit_sets == 0 && generation->retired) release(generation);
         }
 
-        void start_new_generation(u64 state_cnt, s64 state_bias = 0) {
+        void start_new_generation(u64 state_cnt) {
             if (current != nullptr) {
                 current->retired = true;
                 if (current->live_bit_sets == 0) release(current);
@@ -231,7 +218,6 @@ namespace Bit_Set {
             Generation* generation = new Generation;
             generation->id           = current_generation;
             generation->block_cnt    = current_generation_block_cnt;
-            generation->state_bias   = state_bias;
             generation->bit_set_size = HEADER_SIZE + generation->block_cnt * sizeof(u64);
 
             generations[generation->id] = generation;
@@ -273,5 +259,5 @@ namespace Bit_Set {
 
     Bit_Set* make_union(Block_Arena_Allocator* allocator, const Bit_Set* left, const Bit_Set* right);
     Bit_Set* add_state(Block_Arena_Allocator* allocator, const Bit_Set* set, State state);
-    Block_Arena_Allocator create_allocator_for_n_states(u64 state_cnt, u64 bit_sets_per_chunk, s64 state_bias = 0);
+    Block_Arena_Allocator create_allocator_for_n_states(u64 state_cnt, u64 bit_sets_per_chunk);
 }
