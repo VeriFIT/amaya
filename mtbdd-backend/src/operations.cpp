@@ -106,16 +106,14 @@ TASK_IMPL_2(MTBDD, renumber_states_op, MTBDD, dd, size_t, param) {
     if (dd == mtbdd_false) return mtbdd_false;
     if (!mtbdd_isleaf(dd)) return mtbdd_invalid;
 
-    auto renumbering = reinterpret_cast<const State_Renumbering*>(param);
+    auto& new_state_of_old_state = *reinterpret_cast<const std::vector<State>*>(param);
     auto leaf_contents = reinterpret_cast<Transition_Destination_Set*>(mtbdd_getvalue(dd));
 
     Transition_Destination_Set new_leaf_contents;
     new_leaf_contents.destination_set.reserve(leaf_contents->destination_set.size());
     bool is_new_destination_set_sorted = true;
     for (State state : leaf_contents->destination_set) {
-        State new_state = (renumbering->new_state_of_old_state != nullptr)
-                          ? (*renumbering->new_state_of_old_state)[state]
-                          : renumbering->new_state_of_old_state_map->at(state);
+        State new_state = new_state_of_old_state[state];
         if (new_state == REMOVED_STATE) continue;
         if (!new_leaf_contents.destination_set.empty() && new_leaf_contents.destination_set.back() > new_state) {
             is_new_destination_set_sorted = false;

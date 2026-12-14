@@ -7,7 +7,6 @@
 #include <sylvan.h>
 
 #include <algorithm>
-#include <functional>
 #include <cassert>
 #include <chrono>
 #include <iostream>
@@ -146,29 +145,13 @@ std::vector<Transition> unpack_mtbdd_symbolic(sylvan::MTBDD bdd, State origin_st
 
 
 std::vector<Transition> NFA::get_symbolic_transitions_for_state(State state) const {
-    std::vector<Transition> symbolic_transitions;
-
-    auto state_mtbdd_it = transitions.find(state);
-    if (state_mtbdd_it == transitions.end()) {
-        return {};
-    }
-
-    auto mtbdd = state_mtbdd_it->second;
-
-    auto transitions = unpack_mtbdd_symbolic(mtbdd, state, this->vars, this->var_count);
-    return transitions;
+    if (state < 0 || static_cast<u64>(state) >= state_count()) return {};
+    return unpack_mtbdd_symbolic(transitions[state], state, this->vars, this->var_count);
 }
 
 std::vector<Transition> NFA::get_symbolic_transitions() const {
-    // Iterates the transition map rather than 0, ..., state_count - 1: an NFA used as a transition container
-    // by the Python side has arbitrary integers as states.
-    std::vector<State> origins;
-    origins.reserve(this->transitions.size());
-    for (auto& [origin, origin_transitions] : this->transitions) origins.push_back(origin);
-    std::sort(origins.begin(), origins.end());
-
     std::vector<Transition> transitions;
-    for (auto state: origins) {
+    for (State state = 0; state < static_cast<State>(state_count()); state++) {
         auto state_transitions = this->get_symbolic_transitions_for_state(state);
         for (auto t : state_transitions)
             transitions.push_back(t);
@@ -201,12 +184,13 @@ void NFA::add_transition(State from, State to, u8* rich_symbol) {
     sylvan::MTBDD transition_mtbdd = sylvan::mtbdd_cube(this->vars, rich_symbol, leaf);
 
     LACE_ME;
-    auto [present_key_val_it, was_inserted] = transitions.emplace(from, transition_mtbdd);
-    if (was_inserted) {
+    include_state(from);
+    include_state(to);
+    sylvan::MTBDD existing_transitions = transitions[from];
+    if (existing_transitions == sylvan::mtbdd_false) {
         sylvan::mtbdd_ref(transition_mtbdd);
+        transitions[from] = transition_mtbdd;
     } else {
-        auto existing_transitions = present_key_val_it->second;
-
         using namespace sylvan; // Pull the entire sylvan namespace because mtbdd_applyp is a macro
         // transition_mtbdd is not referenced by anyone; protect it, as applyp may trigger a garbage collection.
         sylvan::mtbdd_refs_push(transition_mtbdd);
@@ -234,10 +218,8 @@ std::vector<Transition> nfa_unpack_transitions(struct NFA& nfa) {
     uint8_t* path_in_mtbdd_to_leaf = (uint8_t*) malloc(sizeof(uint8_t) * nfa.var_count);
     assert(path_in_mtbdd_to_leaf != NULL);
 
-    for (State origin_state = 0; origin_state < static_cast<State>(nfa.state_count); origin_state++) {
-        auto state_transitions_it = nfa.transitions.find(origin_state);
-        if (state_transitions_it == nfa.transitions.end()) continue;
-        MTBDD state_transitions = state_transitions_it->second;
+    for (State origin_state = 0; origin_state < static_cast<State>(nfa.state_count()); origin_state++) {
+        MTBDD state_transitions = nfa.transitions[origin_state];
         MTBDD leaf = sylvan::mtbdd_enum_first(state_transitions, nfa.vars, path_in_mtbdd_to_leaf, NULL);
 
         while (leaf != sylvan::mtbdd_false) {
@@ -285,7 +267,8 @@ void NFA::project_variable_away(sylvan::BDDVAR var) {
     sylvan::BDDSET vars_to_project_away = sylvan::mtbdd_set_from_array(&var, 1);
     sylvan::mtbdd_ref(vars_to_project_away);
 
-    for (auto& [state, transition_mtbdd] : transitions) {
+    for (sylvan::MTBDD& transition_mtbdd : transitions) {
+        if (transition_mtbdd == sylvan::mtbdd_false) continue;
         sylvan::MTBDD projected_mtbdd = mtbdd_abstract(transition_mtbdd, vars_to_project_away,
                                                        TASK(project_variable_away_abstract_op));
         sylvan::mtbdd_ref(projected_mtbdd);
@@ -304,12 +287,12 @@ void NFA::project_variable_away(sylvan::BDDVAR var) {
 }
 
 void NFA::perform_pad_closure() {
-    if (state_count == 0) return;
+    if (state_count() == 0) return;
 
     Interrupt_Guard interrupt_guard;
 
     g_pad_closure_stats.calls += 1;
-    g_pad_closure_stats.states_seen += state_count;
+    g_pad_closure_stats.states_seen += state_count();
     auto pad_stats_frontier_start = std::chrono::steady_clock::now();
 
     LACE_ME;
@@ -334,7 +317,9 @@ void NFA::perform_pad_closure() {
 
         g_pad_closure_stats.frontier_passes += 1;
 
-        for (auto& [origin, state_mtbdd]: transitions) {
+        for (State origin = 0; origin < static_cast<State>(state_count()); origin++) {
+            MTBDD state_mtbdd = transitions[origin];
+            if (state_mtbdd == mtbdd_false) continue;
             g_pad_closure_stats.frontier_applies += 1;
             MTBDD tmp_frontier = mtbdd_applyp(state_mtbdd, this_iter_end_frontier, origin, TASK(build_pad_closure_fronier_op), AMAYA_EXTEND_FRONTIER_OP_ID);
 
@@ -358,7 +343,7 @@ void NFA::perform_pad_closure() {
         std::chrono::duration<double>(std::chrono::steady_clock::now() - pad_stats_frontier_start).count();
     auto pad_stats_augment_start = std::chrono::steady_clock::now();
 
-    State new_final_state = static_cast<State>(state_count);
+    State new_final_state = static_cast<State>(state_count());
 
     Pad_Closure_Info2 pad_closure_info = {.new_final_state = new_final_state, .final_states = &final_states};
     g_pad_closure_info = &pad_closure_info;
@@ -366,11 +351,12 @@ void NFA::perform_pad_closure() {
     const u64 current_pad_closure_id = get_next_operation_id();
 
     bool was_any_transition_added = false;
-    for (auto& state_transition_pair: transitions) {
+    for (State origin_state = 0; origin_state < static_cast<State>(state_count()); origin_state++) {
+        MTBDD& origin_transitions = transitions[origin_state];
+        if (origin_transitions == mtbdd_false) continue;
         g_pad_closure_stats.augment_applies += 1;
-        State origin_state = state_transition_pair.first;
-        MTBDD old_mtbdd = state_transition_pair.second;
-        state_transition_pair.second = mtbdd_applyp(state_transition_pair.second,
+        MTBDD old_mtbdd = origin_transitions;
+        origin_transitions = mtbdd_applyp(origin_transitions,
                                                     frontier,
                                                     static_cast<u64>(origin_state),
                                                     TASK(add_pad_transitions_op),
@@ -380,9 +366,9 @@ void NFA::perform_pad_closure() {
         // have all of its mtbdds referenced. Therefore, an input automaton from Python
         // will have all its MTBDDs ref'd, the output automaton will have its MTBDD's ref'd
         // separetely, and thus python GC will correctly decrement ref counts for both automatons.
-        sylvan::mtbdd_ref(state_transition_pair.second);
+        sylvan::mtbdd_ref(origin_transitions);
 
-        if (old_mtbdd != state_transition_pair.second) was_any_transition_added = true;
+        if (old_mtbdd != origin_transitions) was_any_transition_added = true;
     }
 
     if (was_any_transition_added) {
@@ -463,16 +449,15 @@ static std::unordered_map<u32, u64> compute_bdd_var_to_track_map(sylvan::BDDSET 
     return var_to_track;
 }
 
-static std::vector<Transition> compute_state_post_with_some_symbol(const std::unordered_map<State, sylvan::MTBDD>& transitions, State state, u64 var_count,
+static std::vector<Transition> compute_state_post_with_some_symbol(const std::vector<sylvan::MTBDD>& transitions, State state, u64 var_count,
                                                                    const std::unordered_map<u32, u64>& var_to_track) {
-    auto state_mtbdd_it = transitions.find(state);
-    if (state_mtbdd_it == transitions.end()) return {};
+    if (state < 0 || static_cast<u64>(state) >= transitions.size()) return {};
 
     std::vector<u8> path(var_count, 0);
     std::unordered_set<MTBDD> visited;
     std::set<State> seen_destinations;
     std::vector<Transition> output;
-    collect_post_with_some_symbol_rec(state_mtbdd_it->second, state, path, var_to_track, visited, seen_destinations, output);
+    collect_post_with_some_symbol_rec(transitions[state], state, path, var_to_track, visited, seen_destinations, output);
     return output;
 }
 
@@ -496,8 +481,8 @@ bool NFA::find_model(const std::vector<State>& initial_states_in_exploration_ord
 
     std::vector<Word_Tree_Node> word_tree;
     std::vector<std::pair<State, s64>> states_with_word_to_explore;
-    std::vector<bool> is_state_waiting_for_exploration(state_count, false);
-    std::vector<bool> is_state_visited(state_count, false);
+    std::vector<bool> is_state_waiting_for_exploration(state_count(), false);
+    std::vector<bool> is_state_visited(state_count(), false);
 
     for (State initial_state : initial_states_in_exploration_order) {
         states_with_word_to_explore.push_back({initial_state, EMPTY_WORD_NODE_IDX});
@@ -560,75 +545,74 @@ std::set<State> NFA::get_state_post(State state) {
         leaf = sylvan::mtbdd_enum_next(transition_mtbdd, relevant_vars, symbol, NULL);
     }
 #else
-    collect_reachable_states_from_mtbdd_leaves(transitions[state], reachable_states);
+    if (state >= 0 && static_cast<u64>(state) < state_count()) {
+        collect_reachable_states_from_mtbdd_leaves(transitions[state], reachable_states);
+    }
 #endif
 
     return reachable_states;
 }
 
 std::vector<State> NFA::remove_states(const std::set<State>& states_to_remove) {
-    std::vector<State> new_state_of_old_state(state_count);
+    std::vector<State> new_state_of_old_state(state_count());
     u64 new_state_count = 0;
-    for (State state = 0; state < static_cast<State>(state_count); state++) {
+    for (State state = 0; state < static_cast<State>(state_count()); state++) {
         new_state_of_old_state[state] = states_to_remove.contains(state) ? REMOVED_STATE : static_cast<State>(new_state_count++);
     }
     renumber_states(new_state_of_old_state, new_state_count);
     return new_state_of_old_state;
 }
 
-static void apply_state_renumbering(NFA& nfa, const State_Renumbering& renumbering, u64 new_state_count,
-                                    const std::function<State(State)>& new_state_of) {
+void NFA::renumber_states(const std::vector<State>& new_state_of_old_state, u64 new_state_count) {
     LACE_ME;
     // The operation cache is keyed by a fresh operation id: the leaves computed for one renumbering must not
     // be reused by another one whose parameter lives at the same address.
     const u64 operation_id = get_next_operation_id();
 
-    std::unordered_map<State, sylvan::MTBDD> new_transitions;
-    new_transitions.reserve(nfa.transitions.size());
-    for (auto& [state, state_transitions] : nfa.transitions) {
-        State new_state = new_state_of(state);
-        if (new_state != REMOVED_STATE) {
+    const u64 old_state_count = state_count();
+    auto is_old_state_kept = [&](State state) {
+        return state >= 0 && static_cast<u64>(state) < old_state_count && new_state_of_old_state[state] != REMOVED_STATE;
+    };
+
+    std::vector<sylvan::MTBDD> new_transitions(new_state_count, sylvan::mtbdd_false);
+    for (State state = 0; state < static_cast<State>(old_state_count); state++) {
+        sylvan::MTBDD state_transitions = transitions[state];
+        State new_state = new_state_of_old_state[state];
+        if (new_state != REMOVED_STATE && state_transitions != sylvan::mtbdd_false) {
             using namespace sylvan;
             MTBDD new_state_transitions = mtbdd_uapplyp(state_transitions, TASK(renumber_states_op), operation_id,
-                                                        reinterpret_cast<u64>(&renumbering));
+                                                        reinterpret_cast<u64>(&new_state_of_old_state));
             sylvan::mtbdd_ref(new_state_transitions);
-            new_transitions.emplace(new_state, new_state_transitions);
+            new_transitions[new_state] = new_state_transitions;
         }
         sylvan::mtbdd_deref(state_transitions);
     }
-    nfa.transitions = std::move(new_transitions);
+    transitions = std::move(new_transitions);
 
     std::set<State> new_initial_states, new_final_states;
-    for (State state : nfa.initial_states) {
-        State new_state = new_state_of(state);
-        if (new_state != REMOVED_STATE) new_initial_states.insert(new_state);
+    for (State state : initial_states) {
+        if (is_old_state_kept(state)) new_initial_states.insert(new_state_of_old_state[state]);
     }
-    for (State state : nfa.final_states) {
-        State new_state = new_state_of(state);
-        if (new_state != REMOVED_STATE) new_final_states.insert(new_state);
+    for (State state : final_states) {
+        if (is_old_state_kept(state)) new_final_states.insert(new_state_of_old_state[state]);
     }
-    nfa.initial_states = std::move(new_initial_states);
-    nfa.final_states   = std::move(new_final_states);
-    nfa.state_count    = new_state_count;
+    initial_states = std::move(new_initial_states);
+    final_states   = std::move(new_final_states);
 }
 
-void NFA::renumber_states(const std::vector<State>& new_state_of_old_state, u64 new_state_count) {
-    State_Renumbering renumbering = {.new_state_of_old_state = &new_state_of_old_state, .new_state_of_old_state_map = nullptr};
-    apply_state_renumbering(*this, renumbering, new_state_count,
-                            [&](State state) { return new_state_of_old_state[state]; });
-}
-
-void NFA::rename_states(const std::unordered_map<State, State>& new_state_of_old_state, u64 new_state_count) {
-    State_Renumbering renumbering = {.new_state_of_old_state = nullptr, .new_state_of_old_state_map = &new_state_of_old_state};
-    apply_state_renumbering(*this, renumbering, new_state_count,
-                            [&](State state) { return new_state_of_old_state.at(state); });
+void NFA::rename_states(const std::unordered_map<State, State>& new_state_of_old_state_map, u64 new_state_count) {
+    std::vector<State> new_state_of_old_state(state_count(), REMOVED_STATE);
+    for (auto [old_state, new_state] : new_state_of_old_state_map) {
+        if (old_state >= 0 && static_cast<u64>(old_state) < state_count()) new_state_of_old_state[old_state] = new_state;
+    }
+    renumber_states(new_state_of_old_state, new_state_count);
 }
 
 void NFA::write_into_mata_format(std::ostream &output_stream) const {
     output_stream << "@NFA-explicit\n";
 
     output_stream << "%States-enum";
-    for (State state = 0; state < static_cast<State>(this->state_count); state++) {
+    for (State state = 0; state < static_cast<State>(this->state_count()); state++) {
         output_stream << " q" << state;
     }
 
@@ -679,7 +663,9 @@ MTBDD compute_states_reaching_set_by_repeated_symbol(NFA& nfa, std::set<State>& 
         MTBDD new_frontier = frontier;
         sylvan::mtbdd_refs_push(new_frontier);
 
-        for (auto& [origin, state_mtbdd]: nfa.transitions) {
+        for (State origin = 0; origin < static_cast<State>(nfa.state_count()); origin++) {
+            MTBDD state_mtbdd = nfa.transitions[origin];
+            if (state_mtbdd == sylvan::mtbdd_false) continue;
             using namespace sylvan;
             new_frontier = mtbdd_applyp(state_mtbdd, new_frontier, origin, TASK(build_pad_closure_fronier_op), AMAYA_EXTEND_FRONTIER_OP_ID);
             sylvan::mtbdd_refs_pop(1);
@@ -717,21 +703,22 @@ std::vector<bool> compute_states_reaching_set(const NFA& nfa, const std::set<Sta
     std::unordered_map<MTBDD, std::vector<State>> origins_of_leaf;
     std::unordered_set<MTBDD> visited_nodes;
     std::vector<MTBDD> leaves_of_origin;
-    for (auto& [origin, transitions_of_origin] : nfa.transitions) {
+    for (State origin = 0; origin < static_cast<State>(nfa.state_count()); origin++) {
         AMAYA_CHECK_INTERRUPT();
+        MTBDD transitions_of_origin = nfa.transitions[origin];
         visited_nodes.clear();
         leaves_of_origin.clear();
         collect_distinct_leaves_rec(transitions_of_origin, visited_nodes, leaves_of_origin);
         for (MTBDD leaf : leaves_of_origin) origins_of_leaf[leaf].push_back(origin);
     }
 
-    std::vector<std::vector<MTBDD>> leaves_containing_state(nfa.state_count);
+    std::vector<std::vector<MTBDD>> leaves_containing_state(nfa.state_count());
     for (auto& [leaf, origins] : origins_of_leaf) {
         auto leaf_contents = reinterpret_cast<Transition_Destination_Set*>(sylvan::mtbdd_getvalue(leaf));
         for (State destination : leaf_contents->destination_set) leaves_containing_state[destination].push_back(leaf);
     }
 
-    std::vector<bool> is_reaching(nfa.state_count, false);
+    std::vector<bool> is_reaching(nfa.state_count(), false);
     for (State state : states_to_reach) is_reaching[state] = true;
     std::unordered_set<MTBDD> expanded_leaves;
     std::vector<State> worklist(states_to_reach.begin(), states_to_reach.end());
@@ -755,20 +742,20 @@ std::vector<bool> compute_states_reaching_set(const NFA& nfa, const std::set<Sta
 
 
 void remove_nonfinishing_states(NFA& nfa) {
-    if (nfa.state_count == 0) return;
+    if (nfa.state_count() == 0) return;
 
     Interrupt_Guard interrupt_guard;
 
     auto is_reaching_final_state = compute_states_reaching_set(nfa, nfa.final_states);
 
     std::set<State> states_to_remove;
-    for (State state = 0; state < static_cast<State>(nfa.state_count); state++) {
+    for (State state = 0; state < static_cast<State>(nfa.state_count()); state++) {
         if (!is_reaching_final_state[state]) states_to_remove.insert(state);
     }
 
     if (!states_to_remove.empty()) nfa.remove_states(states_to_remove);
 
-    if (nfa.state_count == 0) {
+    if (nfa.state_count() == 0) {
         State rejecting_state = nfa.add_state();
         nfa.initial_states.insert(rejecting_state);
         nfa.add_universal_transition(rejecting_state, rejecting_state);
@@ -808,19 +795,20 @@ NFA rename_vars(NFA& nfa, const unordered_map<u32, u32>& renaming) {
 
     sylvan::mtbdd_refs_push(compose_map);
 
-    NFA result(new_vars, vars_cnt);
-    result.state_count    = nfa.state_count;
+    NFA result(new_vars, vars_cnt, nfa.state_count());
     result.initial_states = nfa.initial_states;
     result.final_states   = nfa.final_states;
     result.flags          = nfa.flags;
 
-    for (auto& [state, state_mtbdd]: nfa.transitions) {
+    for (State state = 0; state < static_cast<State>(nfa.state_count()); state++) {
         AMAYA_CHECK_INTERRUPT();
+        MTBDD state_mtbdd = nfa.transitions[state];
+        if (state_mtbdd == sylvan::mtbdd_false) continue;
 
         using namespace sylvan;
         MTBDD renamed_mtbdd = mtbdd_compose(state_mtbdd, compose_map);
         sylvan::mtbdd_ref(renamed_mtbdd);
-        result.transitions.emplace(state, renamed_mtbdd);
+        result.transitions[state] = renamed_mtbdd;
     }
 
     sylvan::mtbdd_refs_pop(1);
@@ -901,10 +889,11 @@ NFA compute_nfa_intersection(NFA& left, NFA& right) {
         sylvan::MTBDD product_mtbdd = mtbdd_applyp(left_mtbdd, right_mtbdd, reinterpret_cast<u64>(&intersection_info),
                                                    TASK(transitions_intersection2_op), current_intersection_op_id);
         sylvan::mtbdd_ref(product_mtbdd);
+        intersection_nfa.include_state(explored_product.handle);
         intersection_nfa.transitions[explored_product.handle] = product_mtbdd;
     }
     // Every product state is numbered when discovered and explored afterwards.
-    intersection_nfa.state_count = intersection_info.seen_products.size();
+    intersection_nfa.set_state_count(intersection_info.seen_products.size());
 
 #if INTERSECTION_REMOVE_NONFINISHING_STATES
     remove_nonfinishing_states(intersection_nfa);
@@ -963,8 +952,7 @@ NFA determinize_nfa(NFA& nfa) {
         // next sylvan GC, which only runs when the node table fills up.
         level.clear();
         for (auto& macrostate_member: macrostate) {
-            auto it = nfa.transitions.find(macrostate_member);
-            if (it != nfa.transitions.end() && it->second != sylvan::mtbdd_false) level.push_back(it->second);
+            if (nfa.transitions[macrostate_member] != sylvan::mtbdd_false) level.push_back(nfa.transitions[macrostate_member]);
         }
         u64 pushed_refs = 0;
         while (level.size() > 1) {
@@ -989,7 +977,8 @@ NFA determinize_nfa(NFA& nfa) {
 
         sylvan::mtbdd_ref(transition_mtbdd);
         sylvan::mtbdd_refs_pop(pushed_refs);
-        result.transitions.emplace(handle, transition_mtbdd);
+        result.include_state(handle);
+        result.transitions[handle] = transition_mtbdd;
 
         total_state_size += current_macrostate_entry->first.size();
         processed_states += 1;
@@ -1001,7 +990,7 @@ NFA determinize_nfa(NFA& nfa) {
     // std::cout << "Average macrostate size: " << total_state_size / static_cast<double>(processed_states) << ".\n";
 
     // Every known macrostate (including the trap state, if needed) has been numbered.
-    result.state_count = ctx.known_macrostates.size();
+    result.set_state_count(ctx.known_macrostates.size());
     if (ctx.is_trapstate_needed) {
         u64 all_bits_dont_care_mask = static_cast<u64>(-1);
         result.add_transition(ctx.trapstate_handle, ctx.trapstate_handle, 0, all_bits_dont_care_mask);
@@ -1018,7 +1007,7 @@ NFA determinize_nfa(NFA& nfa) {
 
 std::ostream& operator<<(std::ostream& output, const NFA& nfa) {
     output << "NFA{" << std::endl;
-    output << "  state_count: "  << nfa.state_count << std::endl;
+    output << "  state_count: "  << nfa.state_count() << std::endl;
     output << "  final_states: "  << nfa.final_states << std::endl;
     output << "  initial_states: "  << nfa.initial_states << std::endl;
     output << "  var_count: "  << nfa.var_count << std::endl;
@@ -1115,7 +1104,7 @@ struct std::hash<Partition_Refinement> {
 // minimize_hopcroft, which only ever explores partitions reachable from the initial one. Removing
 // them makes the two backends agree on what "minimal" means.
 static void remove_states_unreachable_from_initial_states(NFA& nfa) {
-    std::vector<bool> is_state_reachable(nfa.state_count, false);
+    std::vector<bool> is_state_reachable(nfa.state_count(), false);
     std::vector<State> frontier(nfa.initial_states.begin(), nfa.initial_states.end());
     for (State initial_state : frontier) is_state_reachable[initial_state] = true;
     while (!frontier.empty()) {
@@ -1130,7 +1119,7 @@ static void remove_states_unreachable_from_initial_states(NFA& nfa) {
     }
 
     std::set<State> unreachable_states;
-    for (State state = 0; state < static_cast<State>(nfa.state_count); state++) {
+    for (State state = 0; state < static_cast<State>(nfa.state_count()); state++) {
         if (!is_state_reachable[state]) unreachable_states.insert(state);
     }
 
@@ -1154,9 +1143,8 @@ static void remove_states_unreachable_from_initial_states(NFA& nfa) {
 static NFA minimize_by_incremental_moore_refinement(NFA& dfa) {
     LACE_ME;
 
-    const u64 state_count = dfa.state_count;
-    std::vector<sylvan::MTBDD> transitions_of_state(state_count, sylvan::mtbdd_false);
-    for (auto& [state, state_transitions] : dfa.transitions) transitions_of_state[state] = state_transitions;
+    const u64 state_count = dfa.state_count();
+    const std::vector<sylvan::MTBDD>& transitions_of_state = dfa.transitions;
 
     // Initial partition: final states (class 0) and nonfinal states (class 1).
     Replace_States_With_Partition_Info replace_states_with_partition_info;
@@ -1287,9 +1275,10 @@ static NFA minimize_by_incremental_moore_refinement(NFA& dfa) {
     for (State state = 0; state < static_cast<State>(state_count); state++) {
         State eq_class_id = eq_class_id_of_state[state];
         sylvan::MTBDD class_transitions = signature_of_state[state];
-        if (class_transitions != sylvan::mtbdd_false && !result_nfa.transitions.contains(eq_class_id)) {
+        // All states of a class have the same signature.
+        if (result_nfa.transitions[eq_class_id] != class_transitions) {
             sylvan::mtbdd_ref(class_transitions);
-            result_nfa.transitions.emplace(eq_class_id, class_transitions);
+            result_nfa.transitions[eq_class_id] = class_transitions;
         }
         sylvan::mtbdd_deref(class_transitions);
     }
@@ -1313,7 +1302,7 @@ NFA minimize_hopcroft(NFA& nfa) {
         return result;
     }
 
-    if (nfa.final_states.size() == nfa.state_count) {
+    if (nfa.final_states.size() == nfa.state_count()) {
 
         NFA result(nfa.vars, nfa.var_count, 2, {1}, {0});
 
@@ -1323,7 +1312,7 @@ NFA minimize_hopcroft(NFA& nfa) {
     }
 
     NFA result_nfa = minimize_by_incremental_moore_refinement(nfa);
-    PRINT_DEBUG("Result has #states=" << result_nfa.state_count);
+    PRINT_DEBUG("Result has #states=" << result_nfa.state_count());
     return result_nfa;
 }
 
