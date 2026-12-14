@@ -97,10 +97,12 @@ cdef extern from "base.hpp":
         NFA_FLAG_DETERMINISTIC
 
     cdef cppclass NFA:
-        u64 state_count
         cpp_set[State] final_states
         cpp_set[State] initial_states
-        unordered_map[State, MTBDD] transitions
+        vector[MTBDD] transitions
+
+        u64 state_count()
+        void set_state_count(u64 new_state_count)
 
         u64 flags
 
@@ -129,7 +131,7 @@ cdef extern from "base.hpp":
 
         vector[State] remove_states(cpp_set[State]& states_to_remove) except +
         void rename_states(unordered_map[State, State]& new_state_of_old_state, u64 new_state_count) except +
-        void include_state(State state)
+        void include_state(State state) except +
 
         void add_state_final(State state) except +
         void mark_state_final(State state) except +
@@ -193,15 +195,15 @@ cdef class PyNFA:
     @property
     def states(self):
         """The states 0, ..., state_count - 1 (see `struct NFA` in include/base.hpp)."""
-        return range(self._c_nfa.state_count)
+        return range(self._c_nfa.state_count())
 
     @property
     def state_count(self):
-        return self._c_nfa.state_count
+        return self._c_nfa.state_count()
 
     @state_count.setter
     def state_count(self, u64 new_state_count):
-        self._c_nfa.state_count = new_state_count
+        self._c_nfa.set_state_count(new_state_count)
 
     @property
     def initial_states(self):
@@ -344,7 +346,7 @@ cdef class PyNFA:
 
     def __repr__(self):
         return (
-            f"PyNFA(state_count={self._c_nfa.state_count}, "
+            f"PyNFA(state_count={self._c_nfa.state_count()}, "
             f"initial_states={set(self._c_nfa.initial_states)}, "
             f"final_states={set(self._c_nfa.final_states)}, "
             f"var_count={self._c_nfa.var_count})"

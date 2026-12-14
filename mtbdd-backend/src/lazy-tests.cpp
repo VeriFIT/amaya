@@ -159,7 +159,7 @@ void assert_dfas_are_isomorphic(const NFA& expected, const NFA& actual) {
     CHECK(expected.initial_states.size() == 1);
     CHECK(actual.initial_states.size() == 1);
 
-    CHECK(expected.state_count == actual.state_count);
+    CHECK(expected.state_count() == actual.state_count());
     CHECK(expected.final_states.size() == actual.final_states.size());
 
     unordered_map<State, State> isomorphism {{*expected.initial_states.begin(), *actual.initial_states.begin()}};
@@ -689,7 +689,7 @@ TEST_CASE("NFA::intersection (simple)") {
     NFA left_nfa(vars), right_nfa(vars);
     {
         left_nfa.var_count = 2;
-        left_nfa.state_count = 5;
+        left_nfa.set_state_count(5);
         left_nfa.initial_states = {0};
         left_nfa.final_states = {4};
 
@@ -700,7 +700,7 @@ TEST_CASE("NFA::intersection (simple)") {
     }
     {
         right_nfa.var_count = 2;
-        right_nfa.state_count = 5;
+        right_nfa.set_state_count(5);
         right_nfa.initial_states = {0};
         right_nfa.final_states = {4};
 
@@ -2036,7 +2036,7 @@ TEST_CASE("Symbol vs eager approach") {
         sylvan::BDDSET vars = make_var_set({1, 2, 3});
 
         auto actual_nfa = build_nfa_with_formula_entailement(formula_id, init_state, vars, pool);
-        std::cout << actual_nfa.state_count << std::endl;
+        std::cout << actual_nfa.state_count() << std::endl;
     }
 }
 
@@ -2162,10 +2162,10 @@ TEST_CASE("Test bit_set pad closure") {
 
         add_all_transitions_to_nfa(nfa, transitions);
 
-        allocator.start_new_generation(nfa.state_count);
+        allocator.start_new_generation(nfa.state_count());
         NFA result = do_pad_closure_using_bit_sets(&nfa, &allocator);
 
-        CHECK(result.state_count == 5);
+        CHECK(result.state_count() == 5);
         CHECK(result.final_states == std::set<State>({3, 4}));
 
         std::vector<Transition> needle_transitions = {
@@ -2205,10 +2205,10 @@ TEST_CASE("Test bit_set pad closure") {
 
         add_all_transitions_to_nfa(nfa, transitions);
 
-        allocator.start_new_generation(nfa.state_count);
+        allocator.start_new_generation(nfa.state_count());
         NFA result = do_pad_closure_using_bit_sets(&nfa, &allocator);
 
-        CHECK(result.state_count == 6);
+        CHECK(result.state_count() == 6);
         CHECK(result.final_states == std::set<State>({3, 5}));
 
         std::vector<Transition> needle_transitions = {

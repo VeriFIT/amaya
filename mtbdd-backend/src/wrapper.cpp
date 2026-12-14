@@ -263,9 +263,9 @@ static MTBDD build_transitions_by_dot_product(const BDDVAR* vars, const s64* coe
 // Install the transition MTBDD built by `build_transitions_by_dot_product` for `state`, taking over its
 // reference. Every state is explored exactly once, so there are no transitions to merge with.
 static void set_state_transitions(NFA& nfa, State state, MTBDD state_transitions) {
-    if (state_transitions == mtbdd_false) return;  // No outgoing transitions - same as never calling add_transition
-    auto [position, was_inserted] = nfa.transitions.emplace(state, state_transitions);
-    assert(was_inserted);
+    nfa.include_state(state);
+    assert(nfa.transitions[state] == mtbdd_false);
+    nfa.transitions[state] = state_transitions;
 }
 
 static MTBDD make_destination_leaf(State destination, bool also_final, State final_state) {
@@ -927,13 +927,13 @@ NFA construct_atom_conjunction_intersected_with_nfa(Serialized_Quantified_Atom_C
         info.work_queue.pop_back();
 
         MTBDD atom_transitions = get_atom_transitions(explored_product.left);
-        auto nfa_transitions_position = nfa.transitions.find(explored_product.right);
-        MTBDD nfa_transitions = (nfa_transitions_position == nfa.transitions.end()) ? mtbdd_false : nfa_transitions_position->second;
+        MTBDD nfa_transitions = nfa.transitions[explored_product.right];
 
         MTBDD product_transitions = mtbdd_applyp(atom_transitions, nfa_transitions, reinterpret_cast<u64>(&info),
                                                  TASK(atom_conjunction_product_op), product_op_id);
         if (product_transitions != mtbdd_false) {
             mtbdd_ref(product_transitions);
+            result.include_state(explored_product.handle);
             result.transitions[explored_product.handle] = product_transitions;
         }
 
@@ -944,7 +944,7 @@ NFA construct_atom_conjunction_intersected_with_nfa(Serialized_Quantified_Atom_C
     }
 
     // Every numbered product state is explored or queued, and the sink is numbered only when reached.
-    result.state_count = static_cast<u64>(info.next_product_state);
+    result.set_state_count(static_cast<u64>(info.next_product_state));
     if (info.was_accepting_sink_reached) {
         result.final_states.insert(info.accepting_sink_handle);
     }

@@ -12,12 +12,12 @@
 #include "../include/operations.hpp"
 
 NFA do_pad_closure_using_bit_sets(NFA* nfa, Bit_Set::Block_Arena_Allocator* allocator) {
-    if (nfa->state_count == 0) return *nfa;
+    if (nfa->state_count() == 0) return *nfa;
 
     Interrupt_Guard interrupt_guard;
 
     g_pad_closure_stats.calls += 1;
-    g_pad_closure_stats.states_seen += nfa->state_count;
+    g_pad_closure_stats.states_seen += nfa->state_count();
     auto pad_stats_frontier_start = std::chrono::steady_clock::now();
 
     LACE_ME;
@@ -27,7 +27,7 @@ NFA do_pad_closure_using_bit_sets(NFA* nfa, Bit_Set::Block_Arena_Allocator* allo
     g_pad_closure_info = &pad_closure_info;
 
     // The frontier bit sets are indexed by the state number.
-    allocator->start_new_generation(nfa->state_count);
+    allocator->start_new_generation(nfa->state_count());
 
     Bit_Set::Bit_Set* initial_frontier = allocator->alloc();
     for (s64 state : nfa->final_states) {
@@ -43,8 +43,9 @@ NFA do_pad_closure_using_bit_sets(NFA* nfa, Bit_Set::Block_Arena_Allocator* allo
     // Whether a state belongs to the frontier matters only for the states that have a transition into it.
     // States without incoming transitions (typically the initial state, whose transitions also carry the
     // Bool tracks) are therefore left out of the fixpoint, which keeps those tracks out of the frontier MTBDD.
-    std::vector<std::vector<State>> predecessors_of_state(nfa->state_count);
-    for (auto& [origin, state_mtbdd]: nfa->transitions) {
+    std::vector<std::vector<State>> predecessors_of_state(nfa->state_count());
+    for (State origin = 0; origin < static_cast<State>(nfa->state_count()); origin++) {
+        if (nfa->transitions[origin] == mtbdd_false) continue;
         for (State successor : nfa->get_state_post(origin)) predecessors_of_state[successor].push_back(origin);
     }
     auto has_incoming_transitions = [&predecessors_of_state](State state) { return !predecessors_of_state[state].empty(); };
@@ -52,7 +53,7 @@ NFA do_pad_closure_using_bit_sets(NFA* nfa, Bit_Set::Block_Arena_Allocator* allo
     // Worklist fixpoint: a state can enter the frontier (for some symbol) only after one of its successors
     // did, so a state is (re)applied only when the application of one of its successors changed the frontier.
     std::deque<State> worklist;
-    std::vector<bool> is_state_in_worklist(nfa->state_count, false);
+    std::vector<bool> is_state_in_worklist(nfa->state_count(), false);
     auto push_predecessors_into_worklist = [&](State state) {
         for (State predecessor : predecessors_of_state[state]) {
             if (has_incoming_transitions(predecessor) && !is_state_in_worklist[predecessor]) {
@@ -72,7 +73,7 @@ NFA do_pad_closure_using_bit_sets(NFA* nfa, Bit_Set::Block_Arena_Allocator* allo
         is_state_in_worklist[origin] = false;
 
         g_pad_closure_stats.frontier_applies += 1;
-        MTBDD extended_frontier = mtbdd_applyp(nfa->transitions.at(origin),
+        MTBDD extended_frontier = mtbdd_applyp(nfa->transitions[origin],
                                                frontier,
                                                origin,
                                                TASK(build_pad_closure_bit_set_fronier_op),
@@ -90,7 +91,7 @@ NFA do_pad_closure_using_bit_sets(NFA* nfa, Bit_Set::Block_Arena_Allocator* allo
         std::chrono::duration<double>(std::chrono::steady_clock::now() - pad_stats_frontier_start).count();
     auto pad_stats_augment_start = std::chrono::steady_clock::now();
 
-    State new_final_state = static_cast<State>(nfa->state_count);
+    State new_final_state = static_cast<State>(nfa->state_count());
     g_pad_closure_info->new_final_state = new_final_state;
 
     NFA new_nfa = *nfa;
@@ -98,7 +99,9 @@ NFA do_pad_closure_using_bit_sets(NFA* nfa, Bit_Set::Block_Arena_Allocator* allo
     const u64 current_pad_closure_id = get_next_operation_id();
 
     bool was_any_transition_added = false;
-    for (auto& [state, state_transition_mtbdd]: nfa->transitions) {
+    for (State state = 0; state < static_cast<State>(nfa->state_count()); state++) {
+        MTBDD state_transition_mtbdd = nfa->transitions[state];
+        if (state_transition_mtbdd == mtbdd_false) continue;
         // A state left out of the fixpoint is added to the frontier here, for its own augmentation only:
         // add_pad_transitions_bit_set_op adds pad transitions only from origins that are in the frontier.
         MTBDD frontier_for_state = frontier;

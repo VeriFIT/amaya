@@ -87,7 +87,17 @@ def build_presburger_linear_nfa_from_initial_state(initial_state: LinearStateCom
     :param relation_variable_with_ids: Variables of the overall alphabet that are used in the relation.
     :param nfa: The empty nfa to give structure to.
     :returns: The passed nfa with structure encoding solution space of the relation.
+
+    The states are numbered 0, 1, ... in the order of their discovery (0 is the initial state, the final state
+    is numbered last), not by the (possibly negative) values of their state components: the MTBDD backend
+    stores only the states 0, ..., n - 1 (`struct NFA` in mtbdd-backend/include/base.hpp).
     """
+    state_number_of_value: Dict[int, int] = {}
+
+    def get_state_number(state_component: LinearStateComponent) -> int:
+        return state_number_of_value.setdefault(state_component.value, len(state_number_of_value))
+
+    nfa.add_initial_state(get_state_number(initial_state))
 
     # We have to postpone the addition of final state, since it has to have
     # unique number and that we cannot tell until the end
@@ -104,7 +114,7 @@ def build_presburger_linear_nfa_from_initial_state(initial_state: LinearStateCom
 
         logger.debug(f'Processing state {current_state}, remaining in work queue: {len(work_list)}')
 
-        nfa.add_state(current_state.value)
+        nfa.add_state(get_state_number(current_state))
 
         for alphabet_symbol in projected_alphabet:
             destination_state = current_state.generate_next(alphabet_symbol)
@@ -112,26 +122,25 @@ def build_presburger_linear_nfa_from_initial_state(initial_state: LinearStateCom
             if destination_state is None:
                 continue
 
-            if not nfa.has_state_with_value(destination_state.value) and destination_state not in work_set:
+            if destination_state.value not in state_number_of_value and destination_state not in work_set:
                 work_list.append(destination_state)
                 work_set.add(destination_state)
 
             cylindrified_symbol = nfa.alphabet.cylindrify_symbol_of_projected_alphabet(vars, alphabet_symbol)
-            nfa.update_transition_fn(current_state.value,
+            nfa.update_transition_fn(get_state_number(current_state),
                                      cylindrified_symbol,
-                                     destination_state.value)
+                                     get_state_number(destination_state))
 
             if is_transition_final(current_state, alphabet_symbol, destination_state):
                 f_transitions.append((current_state, cylindrified_symbol))
 
     # All states have been added, now determine the final state value
     if f_transitions:
-        max_state = max(nfa.states)
-        final_state = max_state + 1
+        final_state = len(state_number_of_value)
         nfa.add_state(final_state)
         nfa.add_final_state(final_state)
         for origin, symbol in f_transitions:
-            nfa.update_transition_fn(origin.value, symbol, final_state)
+            nfa.update_transition_fn(get_state_number(origin), symbol, final_state)
 
     nfa.used_variables = list(vars)
     return nfa
@@ -153,8 +162,6 @@ def build_nfa_from_linear_inequality(nfa_type: Type[NFA], alphabet: LSBF_Alphabe
                    alphabet=alphabet,
                    state_semantics=AH_Atom(atom_type=AH_AtomType.PRESBURGER_LE, atom=ineq))
 
-    nfa.add_initial_state(initial_state.value)
-
     nfa = build_presburger_linear_nfa_from_initial_state(initial_state, is_transition_final, ineq.vars, nfa)
     nfa.state_semantics.special_state = next(iter(nfa.final_states), None)  # None when the atom has no solutions
     return nfa
@@ -166,8 +173,6 @@ def build_nfa_from_linear_equality(nfa_type: Type[NFA], alphabet: LSBF_Alphabet,
     nfa = nfa_type(automaton_type=AutomatonType.NFA,
                    alphabet=alphabet,
                    state_semantics=AH_Atom(atom_type=AH_AtomType.PRESBURGER_EQ, atom=eq))
-
-    nfa.add_initial_state(initial_state.value)
 
     def is_transition_final(source: LinearStateComponent,
                             symbol: Tuple[int, ...],
