@@ -159,7 +159,7 @@ void assert_dfas_are_isomorphic(const NFA& expected, const NFA& actual) {
     CHECK(expected.initial_states.size() == 1);
     CHECK(actual.initial_states.size() == 1);
 
-    CHECK(expected.states.size() == actual.states.size());
+    CHECK(expected.state_count == actual.state_count);
     CHECK(expected.final_states.size() == actual.final_states.size());
 
     unordered_map<State, State> isomorphism {{*expected.initial_states.begin(), *actual.initial_states.begin()}};
@@ -248,7 +248,7 @@ TEST_CASE("lazy_construct `\\exists x (x + y <= 0)`")
 
     auto actual_nfa = build_nfa_with_formula_entailement(formula_id, init_state, vars, pool);
 
-    NFA expected_nfa(vars, 2, {0, 1}, {1}, {0});
+    NFA expected_nfa(vars, 2, 2, {1}, {0});
 
     vector<Transition> symbolic_transitions {
         {.from = 0, .to = 1, .symbol = {2, 2}},
@@ -277,15 +277,14 @@ TEST_CASE("lazy_construct simple atoms")
 
         NFA expected_nfa(
             vars, 2,
-            {
-                0,  // {2}
-                1,  // {1, F}
-                2,  // {0, F}
-                3,  // {-1, F}
-                4,  // {-1}
-                5,  // {-2, F}
-                6,  // {-2}
-            },
+            7,  // States:
+            // 0: {2}
+            // 1: {1, F}
+            // 2: {0, F}
+            // 3: {-1, F}
+            // 4: {-1}
+            // 5: {-2, F}
+            // 6: {-2}
             {1, 2, 3, 5},
             {0}
         );
@@ -345,13 +344,12 @@ TEST_CASE("lazy_construct simple atoms")
 
         NFA expected_nfa(
             vars, 2,
-            {
-                0,  // {0}
-                1,  // {0, F}
-                2,  // {-1}
-                3,  // {-1, F}
-                4,  // Trap
-            },
+            5,  // States:
+            // 0: {0}
+            // 1: {0, F}
+            // 2: {-1}
+            // 3: {-1, F}
+            // 4: Trap
             {1, 3},
             {0}
         );
@@ -401,13 +399,12 @@ TEST_CASE("lazy_construct simple atoms")
 
         NFA expected_nfa(
             vars, 2,
-            {
-                0,  // {1}
-                1,  // {2}
-                2,  // {2, F}
-                3,  // {0}
-                4,  // {0, F}
-            },
+            5,  // States:
+            // 0: {1}
+            // 1: {2}
+            // 2: {2, F}
+            // 3: {0}
+            // 4: {0, F}
             {2, 4},
             {0}
         );
@@ -449,13 +446,12 @@ TEST_CASE("lazy_construct simple atoms")
 
         NFA expected_nfa(
             vars, 2,
-            {
-                0,  // {0 (mod 4)}
-                1,  // {0 (mod 2), TOP}
-                2,  // {1 (mod 2)}
-                3,  // {0 (mod 1), TOP}
-                4,  // {BOTTOM}
-            },
+            5,  // States:
+            // 0: {0 (mod 4)}
+            // 1: {0 (mod 2), TOP}
+            // 2: {1 (mod 2)}
+            // 3: {0 (mod 1), TOP}
+            // 4: {BOTTOM}
             {1, 3},
             {0}
         );
@@ -516,12 +512,11 @@ TEST_CASE("lazy_construct(1) `\\exists y,m (x - y <= -1 && y <= -1 && -m <= 0 &&
 
     NFA expected_nfa(
         vars, 3,
-        {
-            0, // {(-1, -1, 0, 0, 0)}, formula: input
-            1, // {(-2)}, formula: x <= ?
-            2, // {(-1)}, formula: x <= ?
-            3  // {(-1), F} formula: x <= ?
-        },
+        4,  // States:
+        // 0: {(-1, -1, 0, 0, 0)}, formula: input
+        // 1: {(-2)}, formula: x <= ?
+        // 2: {(-1)}, formula: x <= ?
+        // 3: {(-1), F} formula: x <= ?
         {3},
         {0}
     );
@@ -586,15 +581,14 @@ TEST_CASE("complex formula :: lazy_construct `\\exists y,m (x - y <= 5 && z - m 
     // The formula should be simplified into: x <= 2 && z <= -1
     NFA expected_dfa(vars,
                      4,
-                     {
-                        0,  // (2, -1)
-                        1,  // (1, -1) + ACC
-                        2,  // (1, -1)
-                        3,  // (0, -1)
-                        4,  // (0, -1) + ACC
-                        5,  // (-1, -1)
-                        6   // (-1, -1) + ACC
-                     },
+                     7,  // States:
+                     // 0: (2, -1)
+                     // 1: (1, -1) + ACC
+                     // 2: (1, -1)
+                     // 3: (0, -1)
+                     // 4: (0, -1) + ACC
+                     // 5: (-1, -1)
+                     // 6: (-1, -1) + ACC
                      {1, 4, 6}, {0});
 
     vector<Transition> expected_transitions {
@@ -639,14 +633,14 @@ TEST_CASE("NFA::pad_closure (simple)") {
     sylvan::BDDSET vars = sylvan::mtbdd_set_empty();
     vars = sylvan::mtbdd_set_add(vars, 1);
 
-    NFA nfa(vars, 1, {1, 2, 3}, {3}, {1});
+    NFA nfa(vars, 1, 3, {2}, {0});
 
     u8 symbol[] = {1};
+    nfa.add_transition(0, 1, symbol);
     nfa.add_transition(1, 2, symbol);
-    nfa.add_transition(2, 3, symbol);
 
     std::vector<Transition> expected_transitions = nfa_unpack_transitions(nfa);
-    expected_transitions.push_back({.from=1, .to=4, .symbol={1}});
+    expected_transitions.push_back({.from=0, .to=3, .symbol={1}});
 
     nfa.perform_pad_closure();
     auto transitions = nfa_unpack_transitions(nfa);
@@ -659,35 +653,30 @@ TEST_CASE("NFA::pad_closure (simple)") {
 TEST_CASE("NFA::determinize (simple)") {
     sylvan::BDDSET vars = sylvan::mtbdd_set_empty();
     vars = sylvan::mtbdd_set_add(vars, 1);
-    NFA nfa(vars, 1, {1, 2, 3}, {3}, {1});
+    NFA nfa(vars, 1, 3, {2}, {0});
 
-    nfa.add_transition(1, 1, vector<u8>{0});
+    nfa.add_transition(0, 0, vector<u8>{0});
+    nfa.add_transition(0, 1, vector<u8>{0});
     nfa.add_transition(1, 2, vector<u8>{0});
-    nfa.add_transition(2, 3, vector<u8>{0});
 
     auto actual_dfa = determinize_nfa(nfa);
 
     NFA expected_dfa(
         vars, 1,
-        {
-            1, // {1}
-            2, // {1, 2}
-            3, // {1, 2, 3}
-            4, // trap
-        },
-        {3},
-        {1}
+        4,  // {0}, {0, 1}, {0, 1, 2}, trap
+        {2},
+        {0}
     );
+    expected_dfa.add_transition(0, 1, vector<u8>{0});
+    expected_dfa.add_transition(0, 3, vector<u8>{1});
+
     expected_dfa.add_transition(1, 2, vector<u8>{0});
-    expected_dfa.add_transition(1, 4, vector<u8>{1});
+    expected_dfa.add_transition(1, 3, vector<u8>{1});
 
-    expected_dfa.add_transition(2, 3, vector<u8>{0});
-    expected_dfa.add_transition(2, 4, vector<u8>{1});
+    expected_dfa.add_transition(2, 2, vector<u8>{0});
+    expected_dfa.add_transition(2, 3, vector<u8>{1});
 
-    expected_dfa.add_transition(3, 3, vector<u8>{0});
-    expected_dfa.add_transition(3, 4, vector<u8>{1});
-
-    expected_dfa.add_transition(4, 4, vector<u8>{2});
+    expected_dfa.add_transition(3, 3, vector<u8>{2});
 
     assert_dfas_are_isomorphic(expected_dfa, actual_dfa);
 }
@@ -700,33 +689,33 @@ TEST_CASE("NFA::intersection (simple)") {
     NFA left_nfa(vars), right_nfa(vars);
     {
         left_nfa.var_count = 2;
-        left_nfa.states = {1, 2, 3, 4, 5};
-        left_nfa.initial_states = {1};
-        left_nfa.final_states = {5};
+        left_nfa.state_count = 5;
+        left_nfa.initial_states = {0};
+        left_nfa.final_states = {4};
 
-        left_nfa.add_transition(1, 2, {1, 1});
-        left_nfa.add_transition(1, 3, {0, 0});
-        left_nfa.add_transition(3, 4, {1, 1});
-        left_nfa.add_transition(3, 5, {0, 0});
+        left_nfa.add_transition(0, 1, {1, 1});
+        left_nfa.add_transition(0, 2, {0, 0});
+        left_nfa.add_transition(2, 3, {1, 1});
+        left_nfa.add_transition(2, 4, {0, 0});
     }
     {
         right_nfa.var_count = 2;
-        right_nfa.states = {1, 2, 3, 4, 5};
-        right_nfa.initial_states = {1};
-        right_nfa.final_states = {5};
+        right_nfa.state_count = 5;
+        right_nfa.initial_states = {0};
+        right_nfa.final_states = {4};
 
-        right_nfa.add_transition(1, 2, {0, 1}); // < differs in 1st bit from left
-        right_nfa.add_transition(1, 3, {0, 0});
-        right_nfa.add_transition(3, 4, {0, 1}); // < differs in 1st bit from left
-        right_nfa.add_transition(3, 5, {0, 0});
+        right_nfa.add_transition(0, 1, {0, 1}); // < differs in 1st bit from left
+        right_nfa.add_transition(0, 2, {0, 0});
+        right_nfa.add_transition(2, 3, {0, 1}); // < differs in 1st bit from left
+        right_nfa.add_transition(2, 4, {0, 0});
     }
 
     auto result = compute_nfa_intersection(left_nfa, right_nfa);
 
-    NFA expected_nfa(vars, 2u, {1, 2, 3}, {3}, {1});
+    NFA expected_nfa(vars, 2u, 3, {2}, {0});
 
+    expected_nfa.add_transition(0, 1, {0, 0});
     expected_nfa.add_transition(1, 2, {0, 0});
-    expected_nfa.add_transition(2, 3, {0, 0});
     assert_dfas_are_isomorphic(expected_nfa, result);
 }
 
@@ -734,22 +723,22 @@ TEST_CASE("remove_nonfinishing_states :: simple") {
     u32 var_arr[] = {1, 2};
     sylvan::BDDSET vars = sylvan::mtbdd_set_from_array(var_arr, 2);
 
-    NFA dfa(vars, 2, {1, 2, 3, 4, 5, 6}, {3}, {1});
+    NFA dfa(vars, 2, 6, {2}, {0});
+    dfa.add_transition(0, 1, {0, 0});
     dfa.add_transition(1, 2, {0, 0});
-    dfa.add_transition(2, 3, {0, 0});
 
     // Transitions to states not reaching any of the final states
-    dfa.add_transition(1, 4, {0, 1});
-    dfa.add_transition(1, 5, {1, 0});
-    dfa.add_transition(2, 5, {1, 1});
-    dfa.add_transition(4, 5, {1, 1});
+    dfa.add_transition(0, 3, {0, 1});
+    dfa.add_transition(0, 4, {1, 0});
+    dfa.add_transition(1, 4, {1, 1});
+    dfa.add_transition(3, 4, {1, 1});
 
     remove_nonfinishing_states(dfa);
 
-    NFA expected_dfa(vars, 2, {1, 2, 3}, {3}, {1});
+    NFA expected_dfa(vars, 2, 3, {2}, {0});
 
+    expected_dfa.add_transition(0, 1, {0, 0});
     expected_dfa.add_transition(1, 2, {0, 0});
-    expected_dfa.add_transition(2, 3, {0, 0});
 
     assert_dfas_are_isomorphic(expected_dfa, dfa);
 }
@@ -757,13 +746,13 @@ TEST_CASE("remove_nonfinishing_states :: simple") {
 TEST_CASE("Minimization - already minimal DFA ") {
     u32 var_arr[] = {1};
     sylvan::BDDSET vars = sylvan::mtbdd_set_from_array(var_arr, 1);
-    NFA already_minimal_dfa(vars, 1, {1, 2, 3}, {2}, {1});
+    NFA already_minimal_dfa(vars, 1, 3, {1}, {0});
 
+    already_minimal_dfa.add_transition(0, 0, (std::vector<u8>){0});
+    already_minimal_dfa.add_transition(0, 1, (std::vector<u8>){1});
     already_minimal_dfa.add_transition(1, 1, (std::vector<u8>){0});
     already_minimal_dfa.add_transition(1, 2, (std::vector<u8>){1});
-    already_minimal_dfa.add_transition(2, 2, (std::vector<u8>){0});
-    already_minimal_dfa.add_transition(2, 3, (std::vector<u8>){1});
-    already_minimal_dfa.add_transition(3, 3, (std::vector<u8>){2});
+    already_minimal_dfa.add_transition(2, 2, (std::vector<u8>){2});
 
     NFA result = minimize_hopcroft(already_minimal_dfa);
 
@@ -776,42 +765,35 @@ TEST_CASE("Minimization - Wiki automaton") {
 
     NFA input(
         vars, 1,
-        {
-            1, // a
-            2, // b
-            3, // c
-            4, // d
-            5, // e
-            6, // f
-        },
-        {3, 4, 5},
-        {1}
+        6,  // a, b, c, d, e, f
+        {2, 3, 4},
+        {0}
     );
 
-    input.add_transition(1, 2, (std::vector<u8>){0});
+    input.add_transition(0, 1, (std::vector<u8>){0});
+    input.add_transition(0, 2, (std::vector<u8>){1});
+
+    input.add_transition(1, 0, (std::vector<u8>){0});
     input.add_transition(1, 3, (std::vector<u8>){1});
 
-    input.add_transition(2, 1, (std::vector<u8>){0});
-    input.add_transition(2, 4, (std::vector<u8>){1});
+    input.add_transition(2, 4, (std::vector<u8>){0});
+    input.add_transition(2, 5, (std::vector<u8>){1});
 
-    input.add_transition(3, 5, (std::vector<u8>){0});
-    input.add_transition(3, 6, (std::vector<u8>){1});
+    input.add_transition(3, 4, (std::vector<u8>){0});
+    input.add_transition(3, 5, (std::vector<u8>){1});
 
-    input.add_transition(4, 5, (std::vector<u8>){0});
-    input.add_transition(4, 6, (std::vector<u8>){1});
+    input.add_transition(4, 4, (std::vector<u8>){0});
+    input.add_transition(4, 5, (std::vector<u8>){1});
 
-    input.add_transition(5, 5, (std::vector<u8>){0});
-    input.add_transition(5, 6, (std::vector<u8>){1});
+    input.add_transition(5, 5, (std::vector<u8>){2});
 
-    input.add_transition(6, 6, (std::vector<u8>){2});
+    NFA expected_result(vars, 1, 3, {1}, {0});
 
-    NFA expected_result(vars, 1, {1, 2, 3}, {2}, {1});
-
+    expected_result.add_transition(0, 0, (std::vector<u8>){0});
+    expected_result.add_transition(0, 1, (std::vector<u8>){1});
     expected_result.add_transition(1, 1, (std::vector<u8>){0});
     expected_result.add_transition(1, 2, (std::vector<u8>){1});
-    expected_result.add_transition(2, 2, (std::vector<u8>){0});
-    expected_result.add_transition(2, 3, (std::vector<u8>){1});
-    expected_result.add_transition(3, 3, (std::vector<u8>){2});
+    expected_result.add_transition(2, 2, (std::vector<u8>){2});
 
     NFA result = minimize_hopcroft(input);
 
@@ -1846,7 +1828,7 @@ TEST_CASE("Test macrostate iterator") {
 //         // 3 -> -1,F
 //         // 4 -> -2
 //         // 5 -> -2,F
-//         NFA expected_result(vars, 2, {0, 1, 2, 3, 4, 5}, {1, 3, 5}, {0});
+//         NFA expected_result(vars, 2, 6, {1, 3, 5}, {0});
 //         vector<Transition> expected_transitions = {
 //             {.from = 0, .to = 1, .symbol = {0, 0}},
 //             {.from = 0, .to = 0, .symbol = {0, 1}},
@@ -2054,7 +2036,7 @@ TEST_CASE("Symbol vs eager approach") {
         sylvan::BDDSET vars = make_var_set({1, 2, 3});
 
         auto actual_nfa = build_nfa_with_formula_entailement(formula_id, init_state, vars, pool);
-        std::cout << actual_nfa.states.size() << std::endl;
+        std::cout << actual_nfa.state_count << std::endl;
     }
 }
 
@@ -2169,7 +2151,7 @@ TEST_CASE("Test bit_set pad closure") {
 
         NFA nfa (
             vars, 1,
-            {0, 1, 2, 3}, {3}, {0}
+            4, {3}, {0}
         );
 
         vector<Transition> transitions {
@@ -2180,10 +2162,10 @@ TEST_CASE("Test bit_set pad closure") {
 
         add_all_transitions_to_nfa(nfa, transitions);
 
-        allocator.start_new_generation(nfa.states.size());
+        allocator.start_new_generation(nfa.state_count);
         NFA result = do_pad_closure_using_bit_sets(&nfa, &allocator);
 
-        CHECK(result.states == std::set<State>({0, 1, 2, 3, 4}));
+        CHECK(result.state_count == 5);
         CHECK(result.final_states == std::set<State>({3, 4}));
 
         std::vector<Transition> needle_transitions = {
@@ -2210,7 +2192,7 @@ TEST_CASE("Test bit_set pad closure") {
 
         NFA nfa (
             vars, var_count,
-            {0, 1, 2, 3, 4}, {3}, {0}
+            5, {3}, {0}
         );
 
         vector<Transition> transitions {
@@ -2223,10 +2205,10 @@ TEST_CASE("Test bit_set pad closure") {
 
         add_all_transitions_to_nfa(nfa, transitions);
 
-        allocator.start_new_generation(nfa.states.size());
+        allocator.start_new_generation(nfa.state_count);
         NFA result = do_pad_closure_using_bit_sets(&nfa, &allocator);
 
-        CHECK(result.states == std::set<State>({0, 1, 2, 3, 4, 5}));
+        CHECK(result.state_count == 6);
         CHECK(result.final_states == std::set<State>({3, 5}));
 
         std::vector<Transition> needle_transitions = {

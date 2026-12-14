@@ -784,9 +784,7 @@ struct Lazy_Construction_State {
     unordered_set<u64> accepting_macrostates;
 
     bool  is_trap_state_needed;
-    State trap_state_handle;
-    bool  is_top_state_needed;
-    State topstate_handle;
+    State trap_state_handle;    // Numbered when first needed
 
     /**
      * Stop the exploration once a transition into an accepting macrostate has been added.

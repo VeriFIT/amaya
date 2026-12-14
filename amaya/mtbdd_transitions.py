@@ -62,16 +62,26 @@ def _nfa_from_pynfa(pynfa: libamaya.PyNFA, alphabet: LSBF_Alphabet,
     return nfa
 
 
+def _are_states_numbered_contiguously(states: Set[int]) -> bool:
+    """Whether `states` are 0, 1, ..., len(states) - 1 - the numbering of the backend (`struct NFA` in base.hpp)."""
+    return not states or (min(states) == 0 and max(states) == len(states) - 1)
+
+
 def _snapshot_pynfa(nfa: MTBDD_NFA) -> libamaya.PyNFA:
     """
     Build an independent PyNFA reflecting `nfa`'s current states/initial_states/final_states
     (which are authoritative at the MTBDD_NFA level) together with its transitions.
 
+    The backend requires the states 0, ..., n - 1. An automaton whose states are numbered otherwise (e.g. one
+    assembled from arbitrary integers in amaya/presburger/constructions) is renumbered in place first.
+
     The returned object is a copy - operating on it (e.g. performing pad closure) never
     mutates `nfa` itself.
     """
+    if not _are_states_numbered_contiguously(nfa.states):
+        nfa.renumber_states(start_from=0)
     pynfa = nfa.transition_fn._nfa.clone()
-    pynfa.states = nfa.states
+    pynfa.state_count = len(nfa.states)
     pynfa.initial_states = nfa.initial_states
     pynfa.final_states = nfa.final_states
     return pynfa
@@ -128,12 +138,10 @@ def _serialize_atom_conjunction(conjunction: List[AST_Atom]) -> Serialized_Atom_
 
 def _add_transition(pynfa: libamaya.PyNFA, source: int, dest: int, symbol) -> None:
     """
-    Add a transition into `pynfa`, additionally registering `source`/`dest` in `pynfa.states`.
+    Add a transition into `pynfa`, extending `pynfa.state_count` to cover `source` and `dest`.
 
-    `PyNFA.get_symbolic_transitions()` walks `pynfa.states`, not the transition map directly, so
-    a `MTBDDTransitionFn`'s underlying PyNFA (which otherwise never has states explicitly added to
-    it - it is used purely as a transitions container) needs source/dest states registered for
-    that (and other whole-automaton) operation(s) to see the transition.
+    A `MTBDDTransitionFn`'s underlying PyNFA is used as a transitions container whose states may be
+    arbitrary integers; `_snapshot_pynfa` renumbers them before the automaton is passed to the backend.
     """
     pynfa.add_state(source)
     pynfa.add_state(dest)
@@ -171,10 +179,8 @@ class MTBDDTransitionFn():
 
         :param mappings: A dictionary mapping old states to their new names.
         """
-        new_nfa = libamaya.PyNFA(vars=self._nfa.vars)
-        for origin, dest, symbol in self._nfa.get_symbolic_transitions():
-            _add_transition(new_nfa, mappings[origin], mappings[dest], symbol)
-        self._nfa = new_nfa
+        new_state_count = max(mappings.values(), default=-1) + 1
+        self._nfa.rename_states(mappings, new_state_count)
 
     def project_variable_away(self, variable: Var):
         """
@@ -350,8 +356,6 @@ class MTBDDTransitionFn():
         # (one per MTBDD path) instead is exponential in the number of tracks for wide atoms.
         return [(dest, tuple(symbol)) for dest, symbol in self._nfa.get_state_post_with_some_symbol(state)]
 
-    def remove_states(self, removed_states: Iterable[int]):
-        self._nfa.remove_states(set(removed_states))
 
     def complete_with_trap_state(self, alphabet: LSBF_Alphabet, used_variables: List[Var],
                                  states: Iterable[int], trap_state: Any = 'TRAP') -> bool:

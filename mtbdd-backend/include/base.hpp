@@ -44,6 +44,9 @@ typedef int8_t  s8;
 
 typedef int64_t State;
 
+// The new number of a removed state in a renumbering (NFA::remove_states, NFA::renumber_states).
+const State REMOVED_STATE = -1;
+
 /*
 Instrumentation for the pad-closure fixpoint. Dumped to stderr at exit when AMAYA_PAD_STATS is set
 in the environment; the counters are plain (non-atomic) adds done only from the driver loops (never
@@ -96,8 +99,17 @@ enum NFA_Flags {
 };
 
 
+/*
+The states of an NFA are 0, 1, ..., state_count - 1; the automaton stores only their number. Every
+operation returns an NFA with this numbering: a state is numbered when it is created, and removing
+states renumbers the remaining ones (NFA::remove_states).
+
+The Python side uses an NFA also as a container of transitions while it assembles an automaton from
+arbitrary integers (amaya/mtbdd_transitions.py:MTBDDTransitionFn); such an NFA is renumbered by
+NFA::rename_states before it is passed to any operation.
+*/
 struct NFA {
-    set<State> states;
+    u64 state_count = 0;
     set<State> final_states;
     set<State> initial_states;
     unordered_map<State, sylvan::MTBDD> transitions;
@@ -108,13 +120,13 @@ struct NFA {
 
     NFA(sylvan::BDDSET vars = sylvan::mtbdd_set_empty(),
         u64 var_count = 0,
-        const std::set<State>&& states={},
+        u64 state_count = 0,
         std::set<State>&& final_states={},
-        std::set<State>&& initial_states={}) : vars(vars), var_count(var_count), states(states), final_states(final_states), initial_states(initial_states), transitions({}) {
+        std::set<State>&& initial_states={}) : state_count(state_count), final_states(final_states), initial_states(initial_states), transitions({}), vars(vars), var_count(var_count) {
         sylvan::mtbdd_ref(vars);
     };
 
-    NFA(const NFA& other) : vars(other.vars), var_count(other.var_count), states(other.states), final_states(other.final_states), initial_states(other.initial_states), transitions(other.transitions)  {
+    NFA(const NFA& other) : state_count(other.state_count), final_states(other.final_states), initial_states(other.initial_states), transitions(other.transitions), vars(other.vars), var_count(other.var_count) {
         sylvan::mtbdd_ref(vars);
         for (auto& [state, mtbdd] : transitions) sylvan::mtbdd_ref(mtbdd);
     }
@@ -122,7 +134,7 @@ struct NFA {
     // Takes over `other`'s states, transitions and the references it holds; `other` is left as an empty
     // NFA over no variables, holding no references. The Cython wrapper moves every NFA a backend
     // function returns into the heap-allocated NFA of its PyNFA (`move` in wrapper/base.pyx).
-    NFA(NFA&& other) : states(std::move(other.states)), final_states(std::move(other.final_states)),
+    NFA(NFA&& other) : state_count(other.state_count), final_states(std::move(other.final_states)),
                        initial_states(std::move(other.initial_states)), transitions(std::move(other.transitions)),
                        flags(other.flags), vars(other.vars), var_count(other.var_count) {
         other.release_into_empty_nfa();
@@ -133,7 +145,7 @@ struct NFA {
         sylvan::mtbdd_deref(this->vars);
         for (auto& [state, mtbdd] : this->transitions) sylvan::mtbdd_deref(mtbdd);
 
-        this->states         = std::move(other.states);
+        this->state_count    = other.state_count;
         this->initial_states = std::move(other.initial_states);
         this->final_states   = std::move(other.final_states);
         this->transitions    = std::move(other.transitions);
@@ -147,7 +159,7 @@ struct NFA {
 
     /** Forget the states, transitions and variables without dereferencing them; their references were moved out. */
     void release_into_empty_nfa() {
-        states.clear();
+        state_count = 0;
         initial_states.clear();
         final_states.clear();
         transitions.clear();
@@ -160,7 +172,7 @@ struct NFA {
         sylvan::mtbdd_deref(this->vars);
         for (auto& [state, mtbdd] : this->transitions) sylvan::mtbdd_deref(mtbdd);
 
-        this->states         = other.states;
+        this->state_count    = other.state_count;
         this->initial_states = other.initial_states;
         this->final_states   = other.final_states;
         this->vars           = other.vars;
@@ -216,10 +228,38 @@ struct NFA {
     bool find_model(const std::vector<State>& initial_states, const std::unordered_set<State>& final_states,
                     bool mark_states_reached_by_empty_word_as_visited, std::vector<std::vector<u8>>& model) const;
 
-    void remove_states(std::set<State>& states_to_remove);
+    /**
+     * Remove `states_to_remove` and the transitions leading to them, and renumber the remaining states
+     * to 0, ..., state_count - 1 in their original order. Returns the new number of every old state, or
+     * REMOVED_STATE.
+     */
+    std::vector<State> remove_states(const std::set<State>& states_to_remove);
+
+    /**
+     * Rename every state `old` to `new_state_of_old_state[old]` (REMOVED_STATE removes it, together with
+     * the transitions leading to it) and set the number of states to `new_state_count`. The renaming must
+     * be injective on the kept states.
+     */
+    void renumber_states(const std::vector<State>& new_state_of_old_state, u64 new_state_count);
+
+    /**
+     * As renumber_states, for the states of an NFA used as a transition container (arbitrary integers,
+     * possibly negative): `new_state_of_old_state` must have an entry for every origin and destination.
+     */
+    void rename_states(const std::unordered_map<State, State>& new_state_of_old_state, u64 new_state_count);
+
+    /** Make `state` a state of this NFA by extending the numbering 0, ..., state_count - 1 up to `state`. */
+    void include_state(State state) {
+        if (state >= 0 && static_cast<u64>(state) >= state_count) state_count = static_cast<u64>(state) + 1;
+    }
+
+    /** Create a new state, numbered state_count. */
+    State add_state() {
+        return static_cast<State>(state_count++);
+    }
 
     void add_state_final(State state) {
-        this->states.insert(state);
+        this->include_state(state);
         this->final_states.insert(state);
     }
 
@@ -231,7 +271,8 @@ struct NFA {
 
 NFA compute_nfa_intersection(NFA& left, NFA& right);
 void remove_nonfinishing_states(NFA& nfa);
-std::set<State> compute_states_reaching_set(const NFA& nfa, const std::set<State>& states_to_reach);
+/** is_reaching[state] holds iff a state of `states_to_reach` is reachable from `state` (by a possibly empty word). */
+std::vector<bool> compute_states_reaching_set(const NFA& nfa, const std::set<State>& states_to_reach);
 NFA determinize_nfa(NFA& nfa);
 NFA minimize_hopcroft(NFA& nfa);
 

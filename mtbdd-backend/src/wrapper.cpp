@@ -326,7 +326,7 @@ static void explore_congruence_states(NFA& nfa,
         worklist.pop_back();
 
         s64 modulus = combine_moduli(state.modulus_2pow, state.modulus_odd);
-        nfa.states.insert(handle);
+        nfa.include_state(handle);
 
         auto leaf_from_dot_product_constructor = [&](s64 dot) -> MTBDD {
             s64 post = state.value - dot;
@@ -486,7 +486,7 @@ NFA construct_nfa_from_congruence_with_bounded_var(Serialized_Atom* congruence, 
 
         auto [insert_position, did_insert_happen] = discovered_states.emplace(seed, discovered_states.size());
         s64 seed_handle = insert_position->second;
-        constructed_nfa.states.insert(seed_handle);
+        constructed_nfa.include_state(seed_handle);
         constructed_nfa.initial_states.insert(seed_handle);
         if (did_insert_happen) {
             worklist.push_back({seed, seed_handle});
@@ -535,7 +535,7 @@ NFA construct_nfa_from_ineq(Serialized_Atom* ineq, s64 init_state, BDDSET vars, 
         s64 handle = worklist.back().second;
         worklist.pop_back();
 
-        constructed_nfa.states.insert(handle);
+        constructed_nfa.include_state(handle);
 
         auto leaf_from_dot_product_constructor = [&](s64 dot) -> MTBDD {
             s64 post     = state - dot;
@@ -592,7 +592,7 @@ NFA construct_nfa_from_eq(Serialized_Atom* eq, s64 init_state, BDDSET vars, u64 
         s64 handle = worklist.back().second;
         worklist.pop_back();
 
-        constructed_nfa.states.insert(handle);
+        constructed_nfa.include_state(handle);
 
         auto leaf_from_dot_product_constructor = [&](s64 dot) -> MTBDD {
             s64 post     = state - dot;
@@ -663,7 +663,8 @@ struct Atom_Conjunction_Product_Info {
     const NFA* nfa;
     std::map<std::pair<State, State>, State> product_handles;   // (atom-state handle, NFA state) -> product state
     vector<Intersection_Discovery> work_queue;                     // .left = atom-state handle, .right = NFA state
-    State accepting_sink_handle;
+    State next_product_state;          // Product states (and the sink) are numbered 0, 1, ... in discovery order
+    State accepting_sink_handle;       // Numbered when first reached
     bool  was_accepting_sink_reached;
 };
 
@@ -690,20 +691,22 @@ TASK_IMPL_3(MTBDD, atom_conjunction_product_op, MTBDD*, p_atom_transitions, MTBD
                 }
             }
             if (does_nfa_accept) {
+                if (!info->was_accepting_sink_reached) {
+                    info->accepting_sink_handle = info->next_product_state++;
+                    info->was_accepting_sink_reached = true;
+                }
                 product_destinations.insert(info->accepting_sink_handle);
-                info->was_accepting_sink_reached = true;
             }
             continue;
         }
 
         for (State nfa_destination : nfa_destinations->destination_set) {
             auto product_key = std::make_pair(atom_destination, nfa_destination);
-            State product_handle = static_cast<State>(info->product_handles.size()) + 1;  // 0 is the accepting sink
-            auto [entry_position, was_inserted] = info->product_handles.emplace(product_key, product_handle);
+            auto [entry_position, was_inserted] = info->product_handles.emplace(product_key, info->next_product_state);
+            State product_handle = entry_position->second;
             if (was_inserted) {
+                info->next_product_state++;
                 info->work_queue.push_back({.left = atom_destination, .right = nfa_destination, .handle = product_handle});
-            } else {
-                product_handle = entry_position->second;
             }
             product_destinations.insert(product_handle);
         }
@@ -901,14 +904,16 @@ NFA construct_atom_conjunction_intersected_with_nfa(Serialized_Quantified_Atom_C
 
     Atom_Conjunction_Product_Info info;
     info.nfa = &nfa;
+    info.next_product_state = 0;
     info.accepting_sink_handle = 0;
     info.was_accepting_sink_reached = false;
 
     State initial_atom_state_handle = intern_atom_state_vector(initial_state_vector);
     for (State nfa_initial_state : nfa.initial_states) {
-        State product_handle = static_cast<State>(info.product_handles.size()) + 1;
+        State product_handle = info.next_product_state;
         auto [entry_position, was_inserted] = info.product_handles.emplace(std::make_pair(initial_atom_state_handle, nfa_initial_state), product_handle);
         if (!was_inserted) continue;
+        info.next_product_state++;
         result.initial_states.insert(product_handle);
         info.work_queue.push_back({.left = initial_atom_state_handle, .right = nfa_initial_state, .handle = product_handle});
     }
@@ -920,8 +925,6 @@ NFA construct_atom_conjunction_intersected_with_nfa(Serialized_Quantified_Atom_C
 
         Intersection_Discovery explored_product = info.work_queue.back();
         info.work_queue.pop_back();
-
-        result.states.insert(explored_product.handle);
 
         MTBDD atom_transitions = get_atom_transitions(explored_product.left);
         auto nfa_transitions_position = nfa.transitions.find(explored_product.right);
@@ -936,13 +939,14 @@ NFA construct_atom_conjunction_intersected_with_nfa(Serialized_Quantified_Atom_C
 
         if (stop_after_first_accepting_state && info.was_accepting_sink_reached) {
             // Transitions lead into the queued product states; they are kept as states without outgoing transitions.
-            for (auto& queued_product : info.work_queue) result.states.insert(queued_product.handle);
             break;
         }
     }
 
+    // Every numbered product state is explored or queued, and the sink is numbered only when reached.
+    result.state_count = static_cast<u64>(info.next_product_state);
     if (info.was_accepting_sink_reached) {
-        result.add_state_final(info.accepting_sink_handle);
+        result.final_states.insert(info.accepting_sink_handle);
     }
 
     for (auto& [atom_state_handle, transitions] : atom_transitions_by_handle) mtbdd_deref(transitions);

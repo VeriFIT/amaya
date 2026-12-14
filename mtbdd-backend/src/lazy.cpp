@@ -924,6 +924,17 @@ const Quantified_Atom_Conjunction* convert_graph_and_commit_if_unique(
 }
 
 
+// The trap state is numbered when first needed, so that no number is reserved for it when it is not.
+static State get_or_create_trap_state(Lazy_Construction_State& constr_state) {
+    if (!constr_state.is_trap_state_needed) {
+        auto trapstate = make_trivial_macrostate(constr_state.formula_pool, false);
+        auto [container_pos, was_inserted] = constr_state.known_macrostates.emplace(trapstate, constr_state.known_macrostates.size());
+        constr_state.trap_state_handle = container_pos->second;
+        constr_state.is_trap_state_needed = true;
+    }
+    return constr_state.trap_state_handle;
+}
+
 void explore_macrostate(NFA& constructed_nfa,
                         Finalized_Macrostate& macrostate,
                         Alphabet_Iterator& alphabet_iter,
@@ -1015,14 +1026,12 @@ void explore_macrostate(NFA& constructed_nfa,
 #endif
         }
         if (post.formulae.empty()) {
-            constr_state.is_trap_state_needed = true;
-            constructed_nfa.add_transition(macrostate.handle, constr_state.trap_state_handle, transition_symbol, alphabet_iter.quantified_bits_mask);
+            constructed_nfa.add_transition(macrostate.handle, get_or_create_trap_state(constr_state), transition_symbol, alphabet_iter.quantified_bits_mask);
             continue;
         };
 
         if (is_post_top) {
-            constr_state.is_trap_state_needed = true;
-            constructed_nfa.add_transition(macrostate.handle, constr_state.trap_state_handle, transition_symbol, alphabet_iter.quantified_bits_mask);
+            constructed_nfa.add_transition(macrostate.handle, get_or_create_trap_state(constr_state), transition_symbol, alphabet_iter.quantified_bits_mask);
             continue;
         }
 
@@ -1142,7 +1151,7 @@ std::string NFA::show_transitions() const {
 }
 
 NFA make_trivial_rejecting_nfa(sylvan::BDDSET vars, u64 var_count) {
-    auto nfa = NFA(vars, var_count, {0}, {}, {0});
+    auto nfa = NFA(vars, var_count, 1, {}, {0});
     nfa.add_transition(0, 0, 0, static_cast<u64>(-1));
     return nfa;
 }
@@ -1332,19 +1341,7 @@ NFA build_nfa_with_formula_entailement(const Formula* formula, Conjunction_State
     constr_state.stop_after_first_accepting_macrostate = stop_after_first_accepting_macrostate;
     constr_state.was_accepting_macrostate_reached = false;
 
-    // Prepare a trapstate in case it is needed
-    {
-        auto trapstate = make_trivial_macrostate(formula_pool, false);
-        auto [container_pos, was_insterted] = constr_state.known_macrostates.emplace(trapstate, constr_state.known_macrostates.size());
-        constr_state.trap_state_handle = container_pos->second;
-    }
-
-    // Prepare TRUE state
-    {
-        auto topstate = make_trivial_macrostate(formula_pool, true);
-        auto [container_pos, was_insterted] = constr_state.known_macrostates.emplace(topstate, constr_state.known_macrostates.size());
-        constr_state.topstate_handle = container_pos->second;
-    }
+    // The trap state is numbered when first needed (get_or_create_trap_state).
 
     // Try to simplify the formula as much as possible
     {
@@ -1381,7 +1378,7 @@ NFA build_nfa_with_formula_entailement(const Formula* formula, Conjunction_State
     if (formula->is_top()) {
         State init_state = 0;
         State acc_state  = 1;
-        NFA nfa(bdd_vars, formula->var_count, {init_state, acc_state}, {acc_state}, {init_state});
+        NFA nfa(bdd_vars, formula->var_count, 2, {acc_state}, {init_state});
         nfa.add_transition(init_state, acc_state, 0u, static_cast<u64>(-1));
         nfa.add_transition(acc_state, acc_state, 0u, static_cast<u64>(-1));
         return nfa;
@@ -1427,7 +1424,6 @@ NFA build_nfa_with_formula_entailement(const Formula* formula, Conjunction_State
 
         PRINT_DEBUG("Proccessing" << macrostate << " (Queue size " << work_queue.size() << ')');
 
-        nfa.states.insert(macrostate.handle);
         if (macrostate.is_accepting) {
             nfa.final_states.insert(macrostate.handle);
         }
@@ -1437,10 +1433,6 @@ NFA build_nfa_with_formula_entailement(const Formula* formula, Conjunction_State
         if (constr_state.was_accepting_macrostate_reached) {
             // Transitions lead into the queued macrostates, so they are kept as states (without outgoing
             // transitions). None of them is accepting: the first accepting one stops the exploration.
-            for (auto& queued_macrostate: work_queue) {
-                nfa.states.insert(queued_macrostate.handle);
-            }
-            nfa.states.insert(constr_state.first_reached_accepting_macrostate_handle);
             nfa.final_states.insert(constr_state.first_reached_accepting_macrostate_handle);
             PRINTF_DEBUG("Stopped after reaching an accepting macrostate; %lu macrostates were explored\n", processed + 1);
             break;
@@ -1454,19 +1446,16 @@ NFA build_nfa_with_formula_entailement(const Formula* formula, Conjunction_State
         }
     }
 
+    // Every known macrostate is a state: it was explored or is still queued (if the exploration stopped
+    // early), or it is the trap state.
+    nfa.state_count = constr_state.known_macrostates.size();
+
     const u64 all_bits_dont_care_mask = static_cast<u64>(-1);
     if (constr_state.is_trap_state_needed) {
-        nfa.states.insert(constr_state.trap_state_handle);
         nfa.add_transition(constr_state.trap_state_handle, constr_state.trap_state_handle, 0u, all_bits_dont_care_mask);
     }
 
-    if (constr_state.is_top_state_needed) {
-        nfa.states.insert(constr_state.topstate_handle);
-        nfa.add_transition(constr_state.topstate_handle, constr_state.topstate_handle, 0u, all_bits_dont_care_mask);
-    }
-
-    PRINTF_DEBUG("The constructed NFA has %lu states\n", nfa.states.size());
-    PRINT_DEBUG("States: " << nfa.states);
+    PRINTF_DEBUG("The constructed NFA has %lu states\n", nfa.state_count);
     PRINT_DEBUG("Initial states: " << nfa.initial_states);
     PRINT_DEBUG("Final states: " << nfa.final_states);
 
@@ -1915,20 +1904,6 @@ const Macrostate2* inject_initial_macrostate(Macrostate2& initial_macrostate, NF
     return result_ptr;
 }
 
-void inject_trapstate(NFA_Construction_Ctx* ctx) {
-    Macrostate2 trap = {
-        .states = {},
-        .accepting = false,
-        .formula_structure = &ctx->structure_info
-    };
-    auto [pos, was_inserted] = ctx->known_states.emplace(trap, ctx->known_states.size());
-    auto result_ptr = &pos->first;
-    ctx->trapstate_handle = pos->second;
-    ctx->trapstate_needed = false;
-
-    const_cast<Macrostate2*>(result_ptr)->handle = pos->second;
-}
-
 NFA build_nfa_for_conjunction(Formula2& formula, Macrostate2& initial_macrostate) {
     sylvan::BDDSET vars = formula.get_all_vars();
     u64 var_count = sylvan::mtbdd_set_count(vars);
@@ -1950,12 +1925,11 @@ NFA build_nfa_for_conjunction(Formula2& formula, Macrostate2& initial_macrostate
 
     sylvan::mtbdd_ref(ctx.intersection_top);
 
-    inject_trapstate(&ctx);
+    // The trap state is numbered when first needed (tfa_make_tfa_leaves_into_macrostate).
     inject_initial_macrostate(initial_macrostate, &ctx);
 
     while (!ctx.macrostates_to_explore.empty()) {
         auto macrostate = ctx.macrostates_to_explore.back();
-        constructed_nfa.states.insert(macrostate->handle);
         if (macrostate->accepting) {
             constructed_nfa.mark_state_final(macrostate->handle);
         }
@@ -1963,8 +1937,9 @@ NFA build_nfa_for_conjunction(Formula2& formula, Macrostate2& initial_macrostate
         exp_macrostate(formula, macrostate, &ctx);
     }
 
+    // Every known macrostate has been explored, or it is the trap state.
+    constructed_nfa.state_count = ctx.known_states.size();
     if (ctx.trapstate_needed) {
-        constructed_nfa.states.insert(ctx.trapstate_handle);
         u8* symbol = new u8[constructed_nfa.var_count];
         for (s64 i = 0; i < constructed_nfa.var_count; i++) {
             symbol[i] = 2;

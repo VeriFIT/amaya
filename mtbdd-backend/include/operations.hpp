@@ -60,8 +60,16 @@ extern Pad_Closure_Info2* g_pad_closure_info;
 TASK_DECL_3(sylvan::MTBDD, project_variable_away_abstract_op, sylvan::MTBDD, sylvan::MTBDD, int);
 TASK_DECL_3(sylvan::MTBDD, transitions_union_op, sylvan::MTBDD *, sylvan::MTBDD *, size_t);
 
-TASK_DECL_2(sylvan::MTBDD, remove_states_op, sylvan::MTBDD, size_t);
-TASK_DECL_2(sylvan::MTBDD, rename_states_op, sylvan::MTBDD, size_t);
+/**
+ * Parameter of renumber_states_op (passed as a pointer): the new number of every destination state, or
+ * REMOVED_STATE. Exactly one of the two renamings is set; the map is used for the arbitrary integers of an
+ * NFA used as a transition container (NFA::rename_states).
+ */
+struct State_Renumbering {
+    const std::vector<State>*               new_state_of_old_state;      // Indexed by the old state
+    const std::unordered_map<State, State>* new_state_of_old_state_map;
+};
+TASK_DECL_2(sylvan::MTBDD, renumber_states_op, sylvan::MTBDD, size_t);
 
 TASK_DECL_3(sylvan::MTBDD, build_pad_closure_fronier_op, sylvan::MTBDD*, sylvan::MTBDD*, size_t);
 TASK_DECL_3(sylvan::MTBDD, build_pad_closure_bit_set_fronier_op, sylvan::MTBDD*, sylvan::MTBDD*, size_t);
@@ -70,20 +78,14 @@ TASK_DECL_3(sylvan::MTBDD, add_pad_transitions_bit_set_op, sylvan::MTBDD*, sylva
 
 TASK_DECL_3(sylvan::MTBDD, transitions_intersection2_op, sylvan::MTBDD *, sylvan::MTBDD *, size_t);
 TASK_DECL_2(sylvan::MTBDD, replace_macrostates_with_handles_op, sylvan::MTBDD, size_t);
-TASK_DECL_2(sylvan::MTBDD, remove_states2_op, sylvan::MTBDD, size_t);
 
 
 struct Replace_States_With_Partition_Info {
-    std::unordered_map<State, State> state_to_eq_class_id;
+    std::vector<State> eq_class_id_of_state;  // Indexed by state
 };
 extern Replace_States_With_Partition_Info* g_replace_states_with_partition_info;
 
 TASK_DECL_2(sylvan::MTBDD, replace_states_with_partition_ids_op, sylvan::MTBDD, size_t);
-
-typedef struct
-{
-    std::map<State, State> *states_rename_map;
-} State_Rename_Op_Info;
 
 typedef struct
 {
