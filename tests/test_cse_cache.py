@@ -68,7 +68,7 @@ def test_renamed_copy_renames_the_language(mtbdd_solver_config):
     nfa_x = MTBDDTransitionFn.construct_nfa_for_ineq(x_le_3, alphabet)
     nfa_y_direct = MTBDDTransitionFn.construct_nfa_for_ineq(y_le_3, alphabet)
 
-    original_states = set(nfa_x.states)
+    original_states = nfa_x.states
     renamed = nfa_x.renamed_copy({X: Y})
 
     # The original is untouched.
@@ -110,8 +110,10 @@ def test_renamed_copy_identity_renaming_is_an_independent_clone(mtbdd_solver_con
     assert _langs_equal(clone, nfa)
 
     # Mutating the clone's states must not affect the original.
-    clone.states.add(9999)
+    clone.add_state(9999)
+    clone.add_final_state(9999)
     assert 9999 not in nfa.states
+    assert 9999 not in nfa.final_states
 
 
 # --- end-to-end parity -------------------------------------------------------------------------

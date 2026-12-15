@@ -49,7 +49,7 @@ def _nfa_from_pynfa(pynfa: libamaya.PyNFA, alphabet: LSBF_Alphabet,
 
     var_ids = sorted(pynfa.vars)
     nfa = MTBDD_NFA(
-        states=set(pynfa.states),
+        states=range(pynfa.state_count),
         initial_states=set(pynfa.initial_states),
         final_states=set(pynfa.final_states),
         used_variables=[Var(id=var_id) for var_id in var_ids],
@@ -62,26 +62,17 @@ def _nfa_from_pynfa(pynfa: libamaya.PyNFA, alphabet: LSBF_Alphabet,
     return nfa
 
 
-def _are_states_numbered_contiguously(states: Set[int]) -> bool:
-    """Whether `states` are 0, 1, ..., len(states) - 1 - the numbering of the backend (`struct NFA` in base.hpp)."""
-    return not states or (min(states) == 0 and max(states) == len(states) - 1)
-
-
 def _snapshot_pynfa(nfa: MTBDD_NFA) -> libamaya.PyNFA:
     """
     Build an independent PyNFA reflecting `nfa`'s current states/initial_states/final_states
     (which are authoritative at the MTBDD_NFA level) together with its transitions.
 
-    The backend requires the states 0, ..., n - 1. An automaton whose states are numbered otherwise (e.g. one
-    assembled from arbitrary integers in amaya/presburger/constructions) is renumbered in place first.
-
     The returned object is a copy - operating on it (e.g. performing pad closure) never
     mutates `nfa` itself.
     """
-    if not _are_states_numbered_contiguously(nfa.states):
-        nfa.renumber_states(start_from=0)
     pynfa = nfa.transition_fn._nfa.clone()
-    pynfa.state_count = len(nfa.states)
+    # A transition may lead to a state that was never added to `nfa` (MTBDD_NFA.add_state); it is a state as well.
+    pynfa.state_count = max(pynfa.state_count, len(nfa.states))
     pynfa.initial_states = nfa.initial_states
     pynfa.final_states = nfa.final_states
     return pynfa
@@ -140,8 +131,8 @@ def _add_transition(pynfa: libamaya.PyNFA, source: int, dest: int, symbol) -> No
     """
     Add a transition into `pynfa`, extending `pynfa.state_count` to cover `source` and `dest`.
 
-    A `MTBDDTransitionFn`'s underlying PyNFA is used as a transitions container whose states may be
-    arbitrary integers; `_snapshot_pynfa` renumbers them before the automaton is passed to the backend.
+    A construction may add a transition to a state before it adds the state to its MTBDD_NFA (MTBDD_NFA.add_state),
+    so the PyNFA can have more states than the MTBDD_NFA; `_snapshot_pynfa` keeps them.
     """
     pynfa.add_state(source)
     pynfa.add_state(dest)

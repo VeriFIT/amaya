@@ -90,7 +90,7 @@ def _renamed_copy(self, renaming: Dict[Var, Var]):
         alphabet=self.alphabet,
         state_semantics=self.state_semantics,
         automaton_type=self.automaton_type,
-        states=set(self.states),
+        states=self.states,
         initial_states=set(self.initial_states),
         final_states=set(self.final_states),
         used_variables=new_used_variables,

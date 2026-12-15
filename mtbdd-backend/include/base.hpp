@@ -107,9 +107,10 @@ operation returns an NFA with this numbering: a state is numbered when it is cre
 renumbers the remaining ones (NFA::remove_states).
 
 The Python side uses an NFA also as a container of transitions while it assembles an automaton
-(amaya/mtbdd_transitions.py:MTBDDTransitionFn); its states are non-negative integers, possibly with gaps
-(states without transitions), and the container is renumbered by NFA::rename_states before it is passed to
-any operation.
+(amaya/mtbdd_transitions.py:MTBDDTransitionFn). The states of the Python automaton are
+range(state_count) as well (amaya/mtbdd_automatons.py:MTBDD_NFA.states); states that are added without
+transitions are states without transitions here. NFA::rename_states shifts the states of an operand of a
+union (MTBDD_NFA.renumber_states).
 */
 struct NFA {
     set<State> final_states;

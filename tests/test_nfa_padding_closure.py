@@ -32,7 +32,8 @@ def mk_simple_nfa(factory: AutomatonFactory) -> NFA:
     alphabet = LSBF_Alphabet.from_vars([Var(1)])
 
     nfa: NFA = factory(alphabet=alphabet, automaton_type=AutomatonType.NFA, state_semantics=AH_Atom(atom_type=AH_AtomType.CUSTOM, atom=None))
-    nfa.states = set(states)
+    for state in states:
+        nfa.add_state(state)
     nfa.add_final_state(final_state)
     nfa.add_initial_state(0)
     nfa.used_variables = [Var(1)]
@@ -56,7 +57,8 @@ def mk_multipath_nfa(factory: AutomatonFactory) -> NFA:
     alphabet = LSBF_Alphabet.from_vars([Var(1), Var(2)])
     multipath_nfa = factory(alphabet=alphabet, automaton_type=AutomatonType.NFA, state_semantics=AH_Atom(atom_type=AH_AtomType.CUSTOM, atom=None))
 
-    multipath_nfa.states = set(states)
+    for state in states:
+        multipath_nfa.add_state(state)
     multipath_nfa.add_initial_state(0)
     multipath_nfa.add_final_state(final_state)
     multipath_nfa.used_variables = [Var(1), Var(2)]
@@ -81,14 +83,15 @@ def mk_multipath_nfa(factory: AutomatonFactory) -> NFA:
 
 
 def mk_advanced_nfa(factory: AutomatonFactory) -> NFA:
-    # The MTBDD backend numbers states 0, ..., n - 1 and renumbers other automata.
+    # MTBDD_NFA states are 0, ..., n - 1.
     states = [0, 1, 2, 3, 4, 5, 6, 7]
     alphabet = LSBF_Alphabet.from_vars([Var(1), Var(2)])
     advanced_nfa = factory(alphabet=alphabet, automaton_type=AutomatonType.NFA, state_semantics=AH_Atom(atom_type=AH_AtomType.CUSTOM, atom=None))
 
     final_state = 7
 
-    advanced_nfa.states = set(states)
+    for state in states:
+        advanced_nfa.add_state(state)
     advanced_nfa.add_initial_state(0)
     advanced_nfa.add_final_state(final_state)
     advanced_nfa.used_variables = [Var(1), Var(2)]
@@ -133,7 +136,8 @@ def nfa_no_modif_needed(constr: AutomatonFactory) -> NFA:
     nfa = constr(alphabet=alphabet, automaton_type=AutomatonType.NFA, state_semantics=AH_Atom(atom_type=AH_AtomType.CUSTOM, atom=None))
     nfa.used_variables = [Var(1), Var(2)]
 
-    nfa.states = {0, 1, 2, 3}
+    for state in range(4):
+        nfa.add_state(state)
 
     transitions = (
         (0, (0, 0), 1),

@@ -52,7 +52,8 @@ class MTBDD_NFA(NFA):
     automaton_type: AutomatonType = AutomatonType.NFA
     transition_fn:  MTBDDTransitionFn = field(init=False)
 
-    states:         Set[int] = field(default_factory=set)
+    states:         range = range(0)
+    """ The states 0, ..., state_count - 1 (`struct NFA` in mtbdd-backend/include/base.hpp numbers states the same way). """
     initial_states: Set[int] = field(default_factory=set)
     final_states:   Set[int] = field(default_factory=set)
     used_variables: List[Var] = field(default_factory=list)
@@ -63,10 +64,20 @@ class MTBDD_NFA(NFA):
     trapstate: Optional[int] = None
 
     def __post_init__(self):
+        if not isinstance(self.states, range) or self.states.start != 0 or self.states.step != 1:
+            raise TypeError(f'MTBDD_NFA states are range(state_count), got {self.states!r}')
         self.transition_fn = MTBDDTransitionFn([var.id for var in self.alphabet.all_vars])
 
+    @property
+    def state_count(self) -> int:
+        return len(self.states)
+
     def add_state(self, state: int):
-        self.states.add(state)
+        """ Extend the states to 0, ..., `state`; states below `state` that are not added explicitly have no transitions. """
+        if state < 0:
+            raise ValueError(f'MTBDD_NFA states are non-negative integers, got {state}')
+        if state >= len(self.states):
+            self.states = range(state + 1)
 
     def add_final_state(self, state: int):
         self.final_states.add(state)
@@ -84,34 +95,24 @@ class MTBDD_NFA(NFA):
         return self.renumber_states(start_from), self
 
     def renumber_states(self, start_from: int = 0) -> int:
-        rename_map = {}
+        """
+        Shift the states 0, ..., n - 1 to start_from, ..., start_from + n - 1 and return start_from + n. The states
+        0, ..., start_from - 1 remain, without transitions (the backend numbers states from 0).
+        """
+        if self._debug_state_rename is not None:
+            for state in self.states:
+                self._debug_state_rename(id(self), state, state + start_from)
 
-        new_states = set()
-        new_final_states = set()
-        new_initial_states = set()
+        if start_from == 0:
+            return len(self.states)
 
-        cnt = start_from
-        for old_s in sorted(self.states):
-            rename_map[old_s] = cnt
-            new_states.add(cnt)
-
-            if self._debug_state_rename is not None:
-                self._debug_state_rename(id(self), old_s, cnt)
-
-            if old_s in self.final_states:
-                new_final_states.add(cnt)
-
-            if old_s in self.initial_states:
-                new_initial_states.add(cnt)
-
-            cnt += 1
-
+        rename_map = {state: state + start_from for state in self.states}
         self.transition_fn.rename_states(rename_map)
 
-        self.states = new_states
-        self.final_states = new_final_states
-        self.initial_states = new_initial_states
-        return cnt
+        self.states = range(start_from + len(self.states))
+        self.final_states = {state + start_from for state in self.final_states}
+        self.initial_states = {state + start_from for state in self.initial_states}
+        return len(self.states)
 
     def get_state_post(self, state: int) -> List[int]:
         assert state in self.states, 'Cannot retrieve post of a non automaton state'
@@ -135,7 +136,7 @@ class MTBDD_NFA(NFA):
 
         self.transition_fn = MTBDDTransitionFn.union_of(self.transition_fn, other.transition_fn)
 
-        self.states = self.states.union(other.states)
+        self.states = range(len(other.states))  # `other` now holds the states first_unreached_state, ..., n - 1
         self.final_states.update(other.final_states)
         self.initial_states.update(other.initial_states)
 
@@ -187,7 +188,7 @@ class MTBDD_NFA(NFA):
             state_semantics=self.state_semantics,
             automaton_type=self.automaton_type,
             initial_states=self.initial_states,
-            final_states=self.states - self.final_states,
+            final_states={state for state in self.states if state not in self.final_states},
             states=self.states,
             used_variables=self.used_variables,
             applied_operations_info=self.applied_operations_info,
@@ -269,11 +270,7 @@ class MTBDD_NFA(NFA):
             None, if the automaton has empty language.
         """
         # The search runs in C++ (`mtbdd-backend/src/base.cpp:NFA::find_model`), with the exploration
-        # order of `_find_model_in_python`, which is kept as the reference implementation. The backend
-        # requires the states 0, ..., n - 1.
-        from amaya.mtbdd_transitions import _are_states_numbered_contiguously
-        if not _are_states_numbered_contiguously(self.states):
-            self.renumber_states(start_from=0)
+        # order of `_find_model_in_python`, which is kept as the reference implementation.
         transitions_container = self.transition_fn._nfa
         transitions_container.state_count = max(transitions_container.state_count, len(self.states))
         return transitions_container.find_model(
@@ -348,9 +345,7 @@ class MTBDD_NFA(NFA):
         0, ..., n - 1 in their order (`NFA::remove_states` in mtbdd-backend/src/base.cpp).
         """
         logger.debug('Removing automaton nonfinishing states.')
-        from amaya.mtbdd_transitions import _are_states_numbered_contiguously, _snapshot_pynfa
-        if not _are_states_numbered_contiguously(self.states):
-            self.renumber_states(start_from=0)
+        from amaya.mtbdd_transitions import _snapshot_pynfa
 
         mtbdd_transition_fn: MTBDDTransitionFn = self.transition_fn  # type: ignore
         adjacency_matrix = mtbdd_transition_fn.build_automaton_adjacency_matrix(self.initial_states)
@@ -381,15 +376,15 @@ class MTBDD_NFA(NFA):
                     work_queue.append(pre_state)
                     work_set.add(pre_state)
 
-        states_removed = self.states - states_reaching_accepting_state
+        states_removed = [state for state in self.states if state not in states_reaching_accepting_state]
 
         logger.debug(f'Removed {len(states_removed)} out of {len(self.states)}.')
         pynfa = _snapshot_pynfa(self)
         new_state_of_old_state = pynfa.remove_states(states_removed)
         self.transition_fn._nfa = pynfa
-        self.states = set(pynfa.states)
-        # Initial states from which no final state is reachable are removed from `self.states`; keep the set of
-        # initial states a subset of `self.states`.
+        self.states = range(pynfa.state_count)
+        # Initial states from which no final state is reachable are removed; keep the set of initial states a subset
+        # of `self.states`.
         self.initial_states = {new_state_of_old_state[state] for state in self.initial_states
                                if new_state_of_old_state[state] >= 0}
         self.final_states = {new_state_of_old_state[state] for state in self.final_states}
@@ -397,7 +392,7 @@ class MTBDD_NFA(NFA):
         if not states_reaching_accepting_state:
             # In case the language of the automaton is empty keep at least 1 nonaccepting state so that functions
             # generating unique states by taking max(self.states) will not crash
-            self.states.add(0)
+            self.states = range(1)
             pynfa.state_count = 1
 
     def minimize_hopcroft(self) -> MTBDD_NFA:

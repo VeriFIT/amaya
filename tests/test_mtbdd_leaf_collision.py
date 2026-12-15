@@ -15,19 +15,19 @@ def colliding_nfas() -> _t.Tuple[MTBDD_NFA, MTBDD_NFA]:
     nfa2 = MTBDD_NFA(alphabet, AutomatonType.NFA)
 
     # Both have the transition:
-    # 1 ---S---> {2,3}
+    # 0 ---S---> {1,2}
+    nfa1.add_state(0)
     nfa1.add_state(1)
     nfa1.add_state(2)
-    nfa1.add_state(3)
+    nfa2.add_state(0)
     nfa2.add_state(1)
     nfa2.add_state(2)
-    nfa2.add_state(3)
 
-    nfa1.update_transition_fn(1, (0, 0, 0), 2)
-    nfa1.update_transition_fn(1, (0, 0, 0), 3)
+    nfa1.update_transition_fn(0, (0, 0, 0), 1)
+    nfa1.update_transition_fn(0, (0, 0, 0), 2)
 
-    nfa2.update_transition_fn(1, (0, 0, 0), 2)
-    nfa2.update_transition_fn(1, (0, 0, 0), 3)
+    nfa2.update_transition_fn(0, (0, 0, 0), 1)
+    nfa2.update_transition_fn(0, (0, 0, 0), 2)
     return (nfa1, nfa2)
 
 
