@@ -21,11 +21,12 @@ def nfa_containing_model(constr: AutomatonConstructor) -> NFA:
     nfa = constr(
         alphabet=LSBF_Alphabet.from_vars([Var(1), Var(2)]),
         automaton_type=AutomatonType.NFA,
-        states={0, 1, 2, 3, 4},
         final_states={4},
         initial_states={0},
         state_semantics=AH_Atom(atom_type=AH_AtomType.CUSTOM, atom=None)
     )
+    for state in range(5):
+        nfa.add_state(state)
 
     nfa_transitions = [
         # Valid path to final state
@@ -49,11 +50,12 @@ def nfa_without_model(constr: AutomatonConstructor) -> NFA:
     nfa = constr(
         alphabet=LSBF_Alphabet.from_vars([Var(1), Var(2)]),
         automaton_type=AutomatonType.NFA,
-        states={0, 1, 2, 3, 4},
         initial_states={0},
         final_states={4},
         state_semantics=AH_Atom(atom_type=AH_AtomType.CUSTOM, atom=None)
     )
+    for state in range(5):
+        nfa.add_state(state)
 
     # There is a final state but it is unreachable
     nfa_transitions = [

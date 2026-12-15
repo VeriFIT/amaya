@@ -42,14 +42,8 @@ using sylvan::mtbdd_applyp_CALL;
 /**
  * Global variables:
  */
-void*       REMOVE_STATES_OP_PARAM = NULL;
-uint64_t    REMOVE_STATES_OP_COUNTER = 0;
 void*       ADD_TRAPSTATE_OP_PARAM = NULL;
-
-State_Rename_Op_Info *STATE_RENAME_OP_PARAM = NULL;
-
 uint64_t  ADD_TRAPSTATE_OP_COUNTER = (1LL << 32);
-uint64_t  STATE_RENAME_OP_COUNTER = (1LL << 33);
 
 /**
  * Dynamic operation ID management.
@@ -108,78 +102,28 @@ TASK_IMPL_3(MTBDD, project_variable_away_abstract_op, MTBDD, left_mtbdd, MTBDD, 
     return u;
 }
 
-/**
- * NOTES:
- * The param is actually not used, since the (const) param would cause the sylvan cache to return
- * a result from some previous remove-states-op application.
- */
-TASK_IMPL_2(MTBDD, remove_states_op, MTBDD, dd, size_t, param) {
+TASK_IMPL_2(MTBDD, renumber_states_op, MTBDD, dd, size_t, param) {
     if (dd == mtbdd_false) return mtbdd_false;
+    if (!mtbdd_isleaf(dd)) return mtbdd_invalid;
 
-    if (mtbdd_isleaf(dd)) {
-        // Param is ignored, instead use the global variable REMOVE_STATES_OP_PARAM
-        (void) param;
+    auto& new_state_of_old_state = *reinterpret_cast<const std::vector<State>*>(param);
+    auto leaf_contents = reinterpret_cast<Transition_Destination_Set*>(mtbdd_getvalue(dd));
 
-        auto states_to_remove = (set<State>*) (REMOVE_STATES_OP_PARAM);
-        auto tds = (Transition_Destination_Set *) mtbdd_getvalue(dd);
-
-        auto new_tds = new Transition_Destination_Set(); // Make leaf value copy.
-
-        for (auto state : tds->destination_set) {
-            bool should_persist = states_to_remove->find(state) == states_to_remove->end();
-            if (should_persist) new_tds->insert_sorted(state);
+    Transition_Destination_Set new_leaf_contents;
+    new_leaf_contents.destination_set.reserve(leaf_contents->destination_set.size());
+    bool is_new_destination_set_sorted = true;
+    for (State state : leaf_contents->destination_set) {
+        State new_state = new_state_of_old_state[state];
+        if (new_state == REMOVED_STATE) continue;
+        if (!new_leaf_contents.destination_set.empty() && new_leaf_contents.destination_set.back() > new_state) {
+            is_new_destination_set_sorted = false;
         }
-
-        if (new_tds->destination_set.empty()) {
-            delete new_tds;
-            return mtbdd_false;
-        }
-
-        MTBDD leaf = make_set_leaf(new_tds);
-        delete new_tds;
-        return leaf;
+        new_leaf_contents.destination_set.push_back(new_state);
     }
 
-    return mtbdd_invalid;
-}
-
-
-TASK_IMPL_2(MTBDD, rename_states_op, MTBDD, dd, size_t, param) {
-    if (dd == mtbdd_false) return mtbdd_false;
-
-    if (mtbdd_isleaf(dd)) {
-        (void) param;
-        auto state_rename_info = STATE_RENAME_OP_PARAM;
-        auto old_tds = reinterpret_cast<Transition_Destination_Set*>(mtbdd_getvalue(dd));
-
-        // Do a heap allocation here, so that we can call mtbdd_makeleaf directly, avoiding copying state contents.
-        auto new_leaf_contents = new Transition_Destination_Set();
-
-        for (auto state : old_tds->destination_set) {
-            auto new_name_it = state_rename_info->states_rename_map->find(state);
-
-            if (new_name_it == state_rename_info->states_rename_map->end()) {
-                printf("We have found a leaf state with no mapping for it??");
-                printf("State name: %lu\n", state);
-                printf("Available mappings:");
-                for (auto mapping : *state_rename_info->states_rename_map) {
-                    printf("(%lu, %lu)", mapping.first, mapping.second);
-                }
-
-                assert(false);
-            }
-
-            auto new_state_name = new_name_it->second;
-
-            new_leaf_contents->insert(new_state_name);
-        }
-
-        new_leaf_contents->sort();
-        return mtbdd_makeleaf(g_solver_context->leaf_id_store.transition_set,
-                              reinterpret_cast<uint64_t>(new_leaf_contents));
-    }
-
-    return mtbdd_invalid;
+    if (new_leaf_contents.destination_set.empty()) return mtbdd_false;
+    if (!is_new_destination_set_sorted) new_leaf_contents.sort();
+    return make_set_leaf(&new_leaf_contents);
 }
 
 
@@ -475,7 +419,14 @@ TASK_IMPL_3(MTBDD, transitions_intersection2_op, MTBDD *, pa, MTBDD *, pb, size_
 TASK_IMPL_2(MTBDD, replace_macrostates_with_handles_op, MTBDD, dd, size_t, param) {
     if (dd == mtbdd_false) {
         auto ctx = reinterpret_cast<Determinization_Context*>(param);
-        ctx->is_trapstate_needed = true;
+        if (!ctx->is_trapstate_needed) {
+            // The trap state is the empty macrostate. It gets the next number when first needed, so no number is
+            // reserved for it when the determinized automaton is complete without it. If the empty macrostate is
+            // already known (the NFA has no initial state), it keeps its number.
+            auto [trap_macrostate_entry, was_inserted] = ctx->known_macrostates.emplace(Macrostate{}, ctx->known_macrostates.size());
+            ctx->trapstate_handle = trap_macrostate_entry->second;
+            ctx->is_trapstate_needed = true;
+        }
 
         Transition_Destination_Set new_leaf_contents;
         new_leaf_contents.insert(ctx->trapstate_handle);
@@ -503,33 +454,6 @@ TASK_IMPL_2(MTBDD, replace_macrostates_with_handles_op, MTBDD, dd, size_t, param
     return new_leaf;
 }
 
-TASK_IMPL_2(MTBDD, remove_states2_op, MTBDD, dd, size_t, param) {
-    if (dd == mtbdd_false) return mtbdd_false;
-
-    if (mtbdd_isleaf(dd)) {
-        // One pass over the leaf: a set difference against the (possibly much larger) set of removed
-        // states would walk the whole set for every leaf. `param` is a bit set covering the removed states.
-        auto removed_states = reinterpret_cast<const Bit_Set::Bit_Set*>(param);
-        auto leaf_contents = reinterpret_cast<Transition_Destination_Set*>(mtbdd_getvalue(dd));
-
-        Transition_Destination_Set new_leaf_contents;
-        new_leaf_contents.destination_set.reserve(leaf_contents->destination_set.size());
-        for (State state : leaf_contents->destination_set) {
-            // Bit_Set::has_state requires a state inside the range the bit set was sized for.
-            bool is_removed = static_cast<u64>(state - removed_states->state_bias) < removed_states->capacity()
-                              && removed_states->has_state(state);
-            if (!is_removed) new_leaf_contents.destination_set.push_back(state);
-        }
-        if (new_leaf_contents.destination_set.size() == leaf_contents->destination_set.size()) return dd;
-
-        MTBDD leaf = make_set_leaf(&new_leaf_contents);
-        return leaf;
-    }
-
-    return mtbdd_invalid;
-}
-
-
 /*
  * MTBDD tasks facilitating efficient minimization support.
  */
@@ -546,7 +470,7 @@ TASK_IMPL_2(MTBDD, replace_states_with_partition_ids_op, MTBDD, dd, size_t, iter
         assert(leaf_contents->destination_set.size() == 1);
 
         State dest_state = *leaf_contents->destination_set.begin();
-        State eq_class_id = op_info->state_to_eq_class_id.at(dest_state);
+        State eq_class_id = op_info->eq_class_id_of_state[dest_state];
 
         Transition_Destination_Set new_leaf_contents;
         new_leaf_contents.insert(eq_class_id);

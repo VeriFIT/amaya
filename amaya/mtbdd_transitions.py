@@ -49,7 +49,7 @@ def _nfa_from_pynfa(pynfa: libamaya.PyNFA, alphabet: LSBF_Alphabet,
 
     var_ids = sorted(pynfa.vars)
     nfa = MTBDD_NFA(
-        states=set(pynfa.states),
+        states=range(pynfa.state_count),
         initial_states=set(pynfa.initial_states),
         final_states=set(pynfa.final_states),
         used_variables=[Var(id=var_id) for var_id in var_ids],
@@ -71,7 +71,8 @@ def _snapshot_pynfa(nfa: MTBDD_NFA) -> libamaya.PyNFA:
     mutates `nfa` itself.
     """
     pynfa = nfa.transition_fn._nfa.clone()
-    pynfa.states = nfa.states
+    # A transition may lead to a state that was never added to `nfa` (MTBDD_NFA.add_state); it is a state as well.
+    pynfa.state_count = max(pynfa.state_count, len(nfa.states))
     pynfa.initial_states = nfa.initial_states
     pynfa.final_states = nfa.final_states
     return pynfa
@@ -128,12 +129,10 @@ def _serialize_atom_conjunction(conjunction: List[AST_Atom]) -> Serialized_Atom_
 
 def _add_transition(pynfa: libamaya.PyNFA, source: int, dest: int, symbol) -> None:
     """
-    Add a transition into `pynfa`, additionally registering `source`/`dest` in `pynfa.states`.
+    Add a transition into `pynfa`, extending `pynfa.state_count` to cover `source` and `dest`.
 
-    `PyNFA.get_symbolic_transitions()` walks `pynfa.states`, not the transition map directly, so
-    a `MTBDDTransitionFn`'s underlying PyNFA (which otherwise never has states explicitly added to
-    it - it is used purely as a transitions container) needs source/dest states registered for
-    that (and other whole-automaton) operation(s) to see the transition.
+    A construction may add a transition to a state before it adds the state to its MTBDD_NFA (MTBDD_NFA.add_state),
+    so the PyNFA can have more states than the MTBDD_NFA; `_snapshot_pynfa` keeps them.
     """
     pynfa.add_state(source)
     pynfa.add_state(dest)
@@ -171,10 +170,8 @@ class MTBDDTransitionFn():
 
         :param mappings: A dictionary mapping old states to their new names.
         """
-        new_nfa = libamaya.PyNFA(vars=self._nfa.vars)
-        for origin, dest, symbol in self._nfa.get_symbolic_transitions():
-            _add_transition(new_nfa, mappings[origin], mappings[dest], symbol)
-        self._nfa = new_nfa
+        new_state_count = max(mappings.values(), default=-1) + 1
+        self._nfa.rename_states(mappings, new_state_count)
 
     def project_variable_away(self, variable: Var):
         """
@@ -350,8 +347,6 @@ class MTBDDTransitionFn():
         # (one per MTBDD path) instead is exponential in the number of tracks for wide atoms.
         return [(dest, tuple(symbol)) for dest, symbol in self._nfa.get_state_post_with_some_symbol(state)]
 
-    def remove_states(self, removed_states: Iterable[int]):
-        self._nfa.remove_states(set(removed_states))
 
     def complete_with_trap_state(self, alphabet: LSBF_Alphabet, used_variables: List[Var],
                                  states: Iterable[int], trap_state: Any = 'TRAP') -> bool:

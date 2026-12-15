@@ -30,10 +30,11 @@ def make_wiki_automaton(automaton_cls: Type[T]) -> Tuple[T, NFA]:
     alphabet = LSBF_Alphabet.from_vars([Var(1)])
     nfa = automaton_cls(alphabet=alphabet, automaton_type=AutomatonType.DFA,
                         state_semantics=AH_Atom(atom_type=AH_AtomType.CUSTOM, atom=None),
-                        states={0, 1, 2, 3, 4, 5},
                         initial_states={0},
                         final_states={2, 3, 4},
                         used_variables=[Var(1)])
+    for state in range(6):
+        nfa.add_state(state)
     state_labels = {
         0: 'a',
         1: 'b',
@@ -91,11 +92,12 @@ def make_automaton2(automaton_cls: Type[T]) -> Tuple[T, NFA]:
 
     dfa = automaton_cls(alphabet=alphabet,
                         automaton_type=AutomatonType.DFA,
-                        states={0, 1, 2, 3, 4, 5},
                         final_states={3, 5},
                         initial_states={0},
                         used_variables=[Var(1)],
                         state_semantics=AH_Atom(atom_type=AH_AtomType.CUSTOM, atom=None))
+    for state in range(6):
+        dfa.add_state(state)
 
     transitions = (
         (0, (0,), 1),

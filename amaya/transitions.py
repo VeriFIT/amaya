@@ -14,13 +14,14 @@ from typing import (
     Iterable,
     Generator,
     TypeVar,
-    Generic
+    Generic,
+    TYPE_CHECKING,
 )
 import functools
-try:
-    from dd.autoref import BDD  # only used by the BDD-based transition functions below
-except ImportError:  # `dd` is optional, e.g. under Pyodide (WebAssembly)
-    BDD = object
+if TYPE_CHECKING:
+    # Only the annotations of the BDD-based transition functions below refer to `dd`, which is optional (e.g. under
+    # Pyodide) and whose import (it imports networkx) takes longer than the rest of amaya's imports.
+    from dd.autoref import BDD
 
 from amaya import logger
 import amaya.utils
@@ -368,7 +369,7 @@ def get_bdd_transition_function(t: Transitions[State], var_names: List[str], bdd
             bdd_t[origin][dest] = constuct_bdd_from_transition_symbols(t[origin][dest], var_names, bdd_manager)
 
 
-BDD_TransitionFn = Dict[State, Dict[State, BDD]]
+BDD_TransitionFn = Dict[State, Dict[State, 'BDD']]
 
 
 def construct_transition_fn_to_bddtfn(t: Transitions[State],

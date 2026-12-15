@@ -32,7 +32,8 @@ def mk_simple_nfa(factory: AutomatonFactory) -> NFA:
     alphabet = LSBF_Alphabet.from_vars([Var(1)])
 
     nfa: NFA = factory(alphabet=alphabet, automaton_type=AutomatonType.NFA, state_semantics=AH_Atom(atom_type=AH_AtomType.CUSTOM, atom=None))
-    nfa.states = set(states)
+    for state in states:
+        nfa.add_state(state)
     nfa.add_final_state(final_state)
     nfa.add_initial_state(0)
     nfa.used_variables = [Var(1)]
@@ -56,7 +57,8 @@ def mk_multipath_nfa(factory: AutomatonFactory) -> NFA:
     alphabet = LSBF_Alphabet.from_vars([Var(1), Var(2)])
     multipath_nfa = factory(alphabet=alphabet, automaton_type=AutomatonType.NFA, state_semantics=AH_Atom(atom_type=AH_AtomType.CUSTOM, atom=None))
 
-    multipath_nfa.states = set(states)
+    for state in states:
+        multipath_nfa.add_state(state)
     multipath_nfa.add_initial_state(0)
     multipath_nfa.add_final_state(final_state)
     multipath_nfa.used_variables = [Var(1), Var(2)]
@@ -81,14 +83,16 @@ def mk_multipath_nfa(factory: AutomatonFactory) -> NFA:
 
 
 def mk_advanced_nfa(factory: AutomatonFactory) -> NFA:
-    states = [-1, 0, 1, 2, 3, 4, 5, 6]
+    # MTBDD_NFA states are 0, ..., n - 1.
+    states = [0, 1, 2, 3, 4, 5, 6, 7]
     alphabet = LSBF_Alphabet.from_vars([Var(1), Var(2)])
     advanced_nfa = factory(alphabet=alphabet, automaton_type=AutomatonType.NFA, state_semantics=AH_Atom(atom_type=AH_AtomType.CUSTOM, atom=None))
 
-    final_state = 6
+    final_state = 7
 
-    advanced_nfa.states = set(states)
-    advanced_nfa.add_initial_state(-1)
+    for state in states:
+        advanced_nfa.add_state(state)
+    advanced_nfa.add_initial_state(0)
     advanced_nfa.add_final_state(final_state)
     advanced_nfa.used_variables = [Var(1), Var(2)]
 
@@ -97,18 +101,18 @@ def mk_advanced_nfa(factory: AutomatonFactory) -> NFA:
     sigma_2 = (1, 0)
     # Transitions
     T = [
-        (-1, sigma_0, 0),
         (0, sigma_0, 1),
         (1, sigma_0, 2),
         (2, sigma_0, 3),
-        (2, sigma_1, 4),
-        (3, sigma_0, final_state),
+        (3, sigma_0, 4),
+        (3, sigma_1, 5),
+        (4, sigma_0, final_state),
 
-        (0, sigma_1, 4),
-        (4, sigma_1, final_state),
+        (1, sigma_1, 5),
+        (5, sigma_1, final_state),
 
-        (0, sigma_2, 5),
-        (5, sigma_2, final_state),
+        (1, sigma_2, 6),
+        (6, sigma_2, final_state),
     ]
 
     for t in T:
@@ -132,23 +136,24 @@ def nfa_no_modif_needed(constr: AutomatonFactory) -> NFA:
     nfa = constr(alphabet=alphabet, automaton_type=AutomatonType.NFA, state_semantics=AH_Atom(atom_type=AH_AtomType.CUSTOM, atom=None))
     nfa.used_variables = [Var(1), Var(2)]
 
-    nfa.states = {0, 1, 2, 100}
+    for state in range(4):
+        nfa.add_state(state)
 
     transitions = (
         (0, (0, 0), 1),
         (0, (1, 0), 2),
 
         (1, (1, 0), 1),
-        (1, (1, 0), 100),
+        (1, (1, 0), 3),
 
-        (2, (1, 1), 100),
+        (2, (1, 1), 3),
     )
 
     for s in transitions:
         nfa.update_transition_fn(*s)
 
     nfa.initial_states = {0}
-    nfa.final_states = {100}
+    nfa.final_states = {3}
     return nfa
 
 
@@ -243,15 +248,15 @@ def do_advanced_propagation_tests(nfa: NFA):
     sigma_1 = (0, 1)
     sigma_2 = (1, 0)
     # Expected_transitions
-    final_state = 6
+    final_state = 7
     expected_transitions = [
+        (3, sigma_0, new_final_state),
+        (3, sigma_1, new_final_state),
         (2, sigma_0, new_final_state),
-        (2, sigma_1, new_final_state),
         (1, sigma_0, new_final_state),
+        (1, sigma_1, new_final_state),
+        (1, sigma_2, new_final_state),
         (0, sigma_0, new_final_state),
-        (0, sigma_1, new_final_state),
-        (0, sigma_2, new_final_state),
-        (-1, sigma_0, new_final_state),
     ]
 
     all_transitions = expected_transitions + transitions_before_padding

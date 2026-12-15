@@ -1,7 +1,9 @@
+from __future__ import annotations
+
 from dataclasses import dataclass, field
 import functools
 import operator
-from typing import Hashable
+from typing import Hashable, TYPE_CHECKING
 
 from amaya.solver_core import EvaluationContext
 from amaya.relations_structures import (
@@ -18,8 +20,12 @@ from amaya.relations_structures import (
 )
 
 import pysat.formula
-import dd.autoref
-from dd.autoref import BDD
+
+if TYPE_CHECKING:
+    # construct_bdd_with_models_of_bool_formula imports `dd` itself: importing it (it imports networkx) takes longer
+    # than the rest of amaya's imports.
+    import dd.autoref
+    from dd.autoref import BDD
 
 
 def make_atom_name_for_bool_var(var: Var) -> str:
@@ -119,6 +125,7 @@ def construct_bdd_with_models_of_bool_formula(
     ctx: EvaluationContext,
     bdd_manager: BDD
 ) -> dd.autoref.Function:
+    import dd.autoref
 
     match root_node:
         case Var():

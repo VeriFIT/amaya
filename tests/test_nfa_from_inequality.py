@@ -209,7 +209,7 @@ def test_ineq2(automaton_cls: NFA, ineq2: Relation):
 
     for state, accepting_symbols in expected_accepting_symbols:
         for accepting_symbol in accepting_symbols:
-            dest_states = set(nfa.get_transition_target(state, accepting_symbol))
+            dest_states = set(nfa.get_transition_target(states[state].get(), accepting_symbol))
             dest_final_states = nfa.final_states.intersection(dest_states)
             assert len(dest_final_states) == 1
 
