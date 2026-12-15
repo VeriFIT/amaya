@@ -10,6 +10,7 @@
 #include <cassert>
 #include <chrono>
 #include <iostream>
+#include <limits>
 #include <set>
 #include <vector>
 #include <unordered_set>
@@ -1116,10 +1117,12 @@ static void remove_states_unreachable_from_initial_states(NFA& nfa) {
 // Moore partition refinement with stable equivalence class ids.
 //
 // The signature of a state is its transition MTBDD with every destination replaced by the id of its
-// equivalence class. When a class splits, its first resulting group keeps the class id and the other
+// equivalence class. When a class splits, one of its resulting groups keeps the class id and the other
 // groups get fresh ids, so a signature changes only when a successor of the state moves to a fresh class.
 // After the first round only the predecessors of the states that moved are re-signed (one mtbdd_uapplyp
-// each), instead of every state in every round.
+// each), instead of every state in every round. The group that keeps the class id is the group whose states
+// have the most predecessors in total (the first such group on a tie): the predecessors of the states that
+// get a fresh id are the states re-signed in the next round.
 //
 // Requires: `dfa` has both final and nonfinal states, and `dfa.transitions` has an entry for every state
 // of `dfa.states` and no other entries.
@@ -1171,7 +1174,10 @@ static NFA minimize_by_incremental_moore_refinement(NFA& dfa) {
     std::vector<u64> group_index_of_state_index(state_count);
     std::vector<State> previous_eq_class_id_of_group;
     std::vector<State> new_eq_class_id_of_group;
-    std::unordered_set<State> eq_class_ids_kept_by_a_group;
+    std::vector<u64> predecessor_count_of_group;
+    // Class ids are below the number of states, so the group keeping a class id can be indexed by the class id.
+    const u64 no_group = std::numeric_limits<u64>::max();
+    std::vector<u64> group_keeping_eq_class_id(state_count, no_group);
 
     while (true) {
         AMAYA_CHECK_INTERRUPT();
@@ -1204,13 +1210,27 @@ static NFA minimize_by_incremental_moore_refinement(NFA& dfa) {
 
         if (previous_eq_class_id_of_group.size() == eq_class_count) break;  // No class was split - fixpoint
 
-        // The first group of every previous class keeps its id, the other groups get fresh ids.
-        eq_class_ids_kept_by_a_group.clear();
+        // The group of every previous class whose states have the most predecessors keeps the class id, the
+        // other groups get fresh ids.
+        predecessor_count_of_group.assign(previous_eq_class_id_of_group.size(), 0);
+        for (u64 state_index = 0; state_index < state_count; state_index++) {
+            predecessor_count_of_group[group_index_of_state_index[state_index]] += predecessor_indices_of_index[state_index].size();
+        }
+        for (u64 group_index = 0; group_index < previous_eq_class_id_of_group.size(); group_index++) {
+            u64& group_keeping_class_id = group_keeping_eq_class_id[previous_eq_class_id_of_group[group_index]];
+            if (group_keeping_class_id == no_group
+                || predecessor_count_of_group[group_index] > predecessor_count_of_group[group_keeping_class_id]) {
+                group_keeping_class_id = group_index;
+            }
+        }
         new_eq_class_id_of_group.assign(previous_eq_class_id_of_group.size(), 0);
         for (u64 group_index = 0; group_index < previous_eq_class_id_of_group.size(); group_index++) {
             State previous_eq_class_id = previous_eq_class_id_of_group[group_index];
-            bool is_first_group_of_class = eq_class_ids_kept_by_a_group.insert(previous_eq_class_id).second;
-            new_eq_class_id_of_group[group_index] = is_first_group_of_class ? previous_eq_class_id : next_fresh_eq_class_id++;
+            bool does_group_keep_class_id = group_keeping_eq_class_id[previous_eq_class_id] == group_index;
+            new_eq_class_id_of_group[group_index] = does_group_keep_class_id ? previous_eq_class_id : next_fresh_eq_class_id++;
+        }
+        for (State previous_eq_class_id: previous_eq_class_id_of_group) {
+            group_keeping_eq_class_id[previous_eq_class_id] = no_group;
         }
         eq_class_count = previous_eq_class_id_of_group.size();
 
