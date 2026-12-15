@@ -1,7 +1,11 @@
+#include <algorithm>
 #include <chrono>
-#include <deque>
+#include <functional>
+#include <queue>
+#include <tuple>
 #include <unordered_map>
 #include <unordered_set>
+#include <utility>
 #include <vector>
 
 #include <sylvan.h>
@@ -10,6 +14,73 @@
 #include "../include/bit_set.hpp"
 #include "../include/custom_leaf.hpp"
 #include "../include/operations.hpp"
+
+/**
+ * Strongly connected components of the graph given by successors_of_state (Tarjan's algorithm, iterative).
+ * Returns, for every state, the position of its component in the order in which Tarjan's algorithm emits the
+ * components. A component is emitted after every component reachable from it, so the positions order the
+ * components in reverse topological order.
+ */
+static std::vector<u64> compute_scc_emission_index_of_states(const std::vector<std::vector<State>>& successors_of_state) {
+    const u64 state_count = successors_of_state.size();
+    const s64 unvisited = -1;
+
+    std::vector<u64> scc_emission_index_of_state(state_count, 0);
+    std::vector<s64> discovery_index_of_state(state_count, unvisited);
+    std::vector<s64> lowlink_of_state(state_count, 0);
+    std::vector<bool> is_state_on_tarjan_stack(state_count, false);
+    std::vector<State> tarjan_stack;
+    std::vector<std::pair<State, u64>> depth_first_search_stack;  // (state, position of its next successor)
+    s64 next_discovery_index = 0;
+    u64 next_scc_emission_index = 0;
+
+    auto discover_state = [&](State state) {
+        discovery_index_of_state[state] = next_discovery_index;
+        lowlink_of_state[state] = next_discovery_index;
+        next_discovery_index += 1;
+        tarjan_stack.push_back(state);
+        is_state_on_tarjan_stack[state] = true;
+        depth_first_search_stack.push_back({state, 0});
+    };
+
+    for (State root = 0; root < static_cast<State>(state_count); root++) {
+        if (discovery_index_of_state[root] != unvisited) continue;
+        discover_state(root);
+
+        while (!depth_first_search_stack.empty()) {
+            auto [state, successor_position] = depth_first_search_stack.back();
+
+            if (successor_position < successors_of_state[state].size()) {
+                depth_first_search_stack.back().second += 1;
+                State successor = successors_of_state[state][successor_position];
+                if (discovery_index_of_state[successor] == unvisited) {
+                    discover_state(successor);
+                } else if (is_state_on_tarjan_stack[successor]) {
+                    lowlink_of_state[state] = std::min(lowlink_of_state[state], discovery_index_of_state[successor]);
+                }
+                continue;
+            }
+
+            depth_first_search_stack.pop_back();
+            if (lowlink_of_state[state] == discovery_index_of_state[state]) {
+                State scc_member;
+                do {
+                    scc_member = tarjan_stack.back();
+                    tarjan_stack.pop_back();
+                    is_state_on_tarjan_stack[scc_member] = false;
+                    scc_emission_index_of_state[scc_member] = next_scc_emission_index;
+                } while (scc_member != state);
+                next_scc_emission_index += 1;
+            }
+            if (!depth_first_search_stack.empty()) {
+                State parent = depth_first_search_stack.back().first;
+                lowlink_of_state[parent] = std::min(lowlink_of_state[parent], lowlink_of_state[state]);
+            }
+        }
+    }
+
+    return scc_emission_index_of_state;
+}
 
 NFA do_pad_closure_using_bit_sets(NFA* nfa, Bit_Set::Block_Arena_Allocator* allocator) {
     if (nfa->state_count() == 0) return *nfa;
@@ -44,21 +115,33 @@ NFA do_pad_closure_using_bit_sets(NFA* nfa, Bit_Set::Block_Arena_Allocator* allo
     // States without incoming transitions (typically the initial state, whose transitions also carry the
     // Bool tracks) are therefore left out of the fixpoint, which keeps those tracks out of the frontier MTBDD.
     std::vector<std::vector<State>> predecessors_of_state(nfa->state_count());
+    std::vector<std::vector<State>> successors_of_state(nfa->state_count());
     for (State origin = 0; origin < static_cast<State>(nfa->state_count()); origin++) {
         if (nfa->transitions[origin] == mtbdd_false) continue;
-        for (State successor : nfa->get_state_post(origin)) predecessors_of_state[successor].push_back(origin);
+        for (State successor : nfa->get_state_post(origin)) {
+            predecessors_of_state[successor].push_back(origin);
+            successors_of_state[origin].push_back(successor);
+        }
     }
     auto has_incoming_transitions = [&predecessors_of_state](State state) { return !predecessors_of_state[state].empty(); };
 
     // Worklist fixpoint: a state can enter the frontier (for some symbol) only after one of its successors
     // did, so a state is (re)applied only when the application of one of its successors changed the frontier.
-    std::deque<State> worklist;
+    // The worklist pops the states of the strongly connected component that comes first in reverse topological
+    // order, in insertion order inside a component: a state is applied only when no state of a component it
+    // can reach waits in the worklist, so the frontier of its successors is already final unless they share
+    // its component.
+    const std::vector<u64> scc_emission_index_of_state = compute_scc_emission_index_of_states(successors_of_state);
+    using Worklist_Entry = std::tuple<u64, u64, State>;  // (SCC emission index, insertion counter, state)
+    std::priority_queue<Worklist_Entry, std::vector<Worklist_Entry>, std::greater<Worklist_Entry>> worklist;
+    u64 worklist_insertion_counter = 0;
     std::vector<bool> is_state_in_worklist(nfa->state_count(), false);
     auto push_predecessors_into_worklist = [&](State state) {
         for (State predecessor : predecessors_of_state[state]) {
             if (has_incoming_transitions(predecessor) && !is_state_in_worklist[predecessor]) {
                 is_state_in_worklist[predecessor] = true;
-                worklist.push_back(predecessor);
+                worklist.push({scc_emission_index_of_state[predecessor], worklist_insertion_counter, predecessor});
+                worklist_insertion_counter += 1;
             }
         }
     };
@@ -68,8 +151,8 @@ NFA do_pad_closure_using_bit_sets(NFA* nfa, Bit_Set::Block_Arena_Allocator* allo
     while (!worklist.empty()) {
         AMAYA_CHECK_INTERRUPT();
 
-        State origin = worklist.front();
-        worklist.pop_front();
+        State origin = std::get<2>(worklist.top());
+        worklist.pop();
         is_state_in_worklist[origin] = false;
 
         g_pad_closure_stats.frontier_applies += 1;
