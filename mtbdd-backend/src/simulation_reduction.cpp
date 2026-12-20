@@ -20,12 +20,14 @@ Grumberg; the pruning is that of Mayr and Clemente, "Advanced automata minimizat
 Every state `q` with `p <= q` accepts a superset of the words `p` accepts. `determinize_nfa_pruned_by_simulation`
 applies, in this order:
 
-| Step                       | Effect                                                                                                                                                                                                             |
-| -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| useless states             | remove states from which no final state is reachable (`remove_nonfinishing_states`)                                                                                                                                |
-| bisimulation               | merge every class of bisimilar states into its smallest state (`quotient_by_bisimulation`); computed by partition refinement without the relation, it shrinks the input of the quadratic simulation                |
-| simulation                 | compute the relation over the states of the quotient (`compute_forward_simulation`)                                                                                                                                |
-| pruned subset construction | `determinize_nfa_with_macrostate_pruning`; every macrostate replaces each member by the smallest state simulation-equivalent to it, then drops each member `p` for which another member `q` has `p < q` (strictly) |
+1. Useless states: remove the states from which no final state is reachable (`remove_nonfinishing_states`).
+2. Bisimulation: merge every class of bisimilar states into its smallest state (`quotient_by_bisimulation`).
+   - The classes are computed by partition refinement, without building the relation.
+   - The quotient is the input of the simulation, whose computation is quadratic in the number of states.
+3. Simulation: compute the relation over the states of the quotient (`compute_forward_simulation`).
+4. Pruned subset construction (`determinize_nfa_with_macrostate_pruning`). Every macrostate
+   - replaces each member by the smallest state simulation-equivalent to it, then
+   - drops each member `p` for which another member `q` has `p < q` (strictly).
 
 The pruning does not change the union of the languages of a macrostate's members, so the DFA accepts the
 language of the input. Replacing a member by its class representative gives the macrostates the subset
