@@ -130,7 +130,6 @@ cdef extern from "base.hpp":
                         bint mark_states_reached_by_empty_word_as_visited, vector[vector[u8]]& model) except +
 
         vector[State] remove_states(cpp_set[State]& states_to_remove) except +
-        void rename_states(unordered_map[State, State]& new_state_of_old_state, u64 new_state_count) except +
         void include_state(State state) except +
 
         void add_state_final(State state) except +
@@ -310,14 +309,6 @@ cdef class PyNFA:
         """
         cdef cpp_set[State] states = <cpp_set[State]> states_to_remove
         return list(self._c_nfa.remove_states(states))
-
-    def rename_states(self, new_state_of_old_state, u64 new_state_count):
-        """
-        Rename the states of this transition container by the dict `new_state_of_old_state` (it must have an
-        entry for every origin and destination) and set the number of states to `new_state_count`.
-        """
-        cdef unordered_map[State, State] renaming = new_state_of_old_state
-        self._c_nfa.rename_states(renaming, new_state_count)
 
     def project_variable_away(self, var):
         """Existentially abstract the track `var` from every transition MTBDD (native, no cube enumeration)."""

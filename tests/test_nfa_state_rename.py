@@ -8,14 +8,13 @@ from amaya.automatons import (
     AutomatonType,
     NFA,
 )
-from amaya.mtbdd_automatons import MTBDD_NFA
 from amaya.relations_structures import Relation, Var
 from amaya.presburger.constructions.integers import build_nfa_from_linear_inequality
 
 import pytest
 
 
-@pytest.mark.parametrize('nfa_type', (NFA, MTBDD_NFA))
+@pytest.mark.parametrize('nfa_type', (NFA,))  # MTBDD_NFA shifts states only inside MTBDD_NFA.union
 def test_state_renaming(nfa_type):
     alphabet = LSBF_Alphabet.from_vars([Var(1), Var(2)])
     ineq = Relation.new_lin_relation(variable_names=[Var(1), Var(2)], variable_coefficients=[2, -1],

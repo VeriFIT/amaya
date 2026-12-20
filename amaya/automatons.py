@@ -302,7 +302,7 @@ class NFA:
         trap_state_added = self.transition_fn.complete_with_trap_state(self.alphabet, self.used_variables,
                                                                        self.states, trap_state)
         if trap_state_added:
-            self.states.add(trap_state)
+            self.add_state(trap_state)
 
     def do_projection(self, var: Var, skip_pad_closure: bool = False) -> NFA:
         """
@@ -506,7 +506,8 @@ class NFA:
                   automaton_type=automaton_type,
                   used_variables=[var],
                   state_semantics=AH_Atom(atom_type=AH_AtomType.BOOL, atom=[]))
-        nfa.states = {0, 1}
+        nfa.add_state(0)
+        nfa.add_state(1)
         nfa.initial_states = {0}
         nfa.final_states = {1}
 
