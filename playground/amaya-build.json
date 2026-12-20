@@ -1,8 +1,8 @@
 {
-  "buildId": "c596577dfb2a",
-  "wheel": "amaya-0.0.0+wasm.035d507907-cp313-cp313-pyemscripten_2025_0_wasm32.whl",
+  "buildId": "a6d14e2a11df",
+  "wheel": "amaya-0.0.0+wasm.121e253dda-cp313-cp313-pyemscripten_2025_0_wasm32.whl",
   "visualizationWheels": ["astutils-0.0.6-py3-none-any.whl", "dd-0.6.0-py3-none-any.whl", "graphviz-0.21-py3-none-any.whl", "ply-3.10-py2.py3-none-any.whl"],
   "pyodideVersion": "0.29.5",
   "sylvanVersion": "v1.5.0",
-  "amayaCommit": "a7bbef9"
+  "amayaCommit": "9e6e325"
 }
