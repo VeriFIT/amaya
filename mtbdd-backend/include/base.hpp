@@ -45,7 +45,7 @@ typedef int8_t  s8;
 
 typedef int64_t State;
 
-// The new number of a removed state in a renumbering (NFA::remove_states, NFA::renumber_states).
+// The new number of a removed state in the renumbering returned by NFA::remove_states.
 const State REMOVED_STATE = -1;
 
 /*
@@ -107,9 +107,10 @@ operation returns an NFA with this numbering: a state is numbered when it is cre
 renumbers the remaining ones (NFA::remove_states).
 
 The Python side uses an NFA also as a container of transitions while it assembles an automaton
-(amaya/mtbdd_transitions.py:MTBDDTransitionFn); its states are non-negative integers, possibly with gaps
-(states without transitions), and the container is renumbered by NFA::rename_states before it is passed to
-any operation.
+(amaya/mtbdd_transitions.py:MTBDDTransitionFn). The states of the Python automaton are
+range(state_count) as well (amaya/mtbdd_automatons.py:MTBDD_NFA.states); states that are added without
+transitions are states without transitions here. A union shifts the states of its second operand while it
+copies the transitions (MTBDDTransitionFn.union_of).
 */
 struct NFA {
     set<State> final_states;
@@ -261,19 +262,6 @@ struct NFA {
      * REMOVED_STATE.
      */
     std::vector<State> remove_states(const std::set<State>& states_to_remove);
-
-    /**
-     * Rename every state `old` to `new_state_of_old_state[old]` (REMOVED_STATE removes it, together with
-     * the transitions leading to it) and set the number of states to `new_state_count`. The renaming must
-     * be injective on the kept states.
-     */
-    void renumber_states(const std::vector<State>& new_state_of_old_state, u64 new_state_count);
-
-    /**
-     * As renumber_states, for an NFA used as a transition container by the Python side: the states without an
-     * entry in `new_state_of_old_state` are removed.
-     */
-    void rename_states(const std::unordered_map<State, State>& new_state_of_old_state, u64 new_state_count);
 
     void add_state_final(State state) {
         this->include_state(state);

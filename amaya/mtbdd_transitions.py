@@ -49,7 +49,7 @@ def _nfa_from_pynfa(pynfa: libamaya.PyNFA, alphabet: LSBF_Alphabet,
 
     var_ids = sorted(pynfa.vars)
     nfa = MTBDD_NFA(
-        states=set(pynfa.states),
+        states=range(pynfa.state_count),
         initial_states=set(pynfa.initial_states),
         final_states=set(pynfa.final_states),
         used_variables=[Var(id=var_id) for var_id in var_ids],
@@ -62,26 +62,17 @@ def _nfa_from_pynfa(pynfa: libamaya.PyNFA, alphabet: LSBF_Alphabet,
     return nfa
 
 
-def _are_states_numbered_contiguously(states: Set[int]) -> bool:
-    """Whether `states` are 0, 1, ..., len(states) - 1 - the numbering of the backend (`struct NFA` in base.hpp)."""
-    return not states or (min(states) == 0 and max(states) == len(states) - 1)
-
-
 def _snapshot_pynfa(nfa: MTBDD_NFA) -> libamaya.PyNFA:
     """
     Build an independent PyNFA reflecting `nfa`'s current states/initial_states/final_states
     (which are authoritative at the MTBDD_NFA level) together with its transitions.
 
-    The backend requires the states 0, ..., n - 1. An automaton whose states are numbered otherwise (e.g. one
-    assembled from arbitrary integers in amaya/presburger/constructions) is renumbered in place first.
-
     The returned object is a copy - operating on it (e.g. performing pad closure) never
     mutates `nfa` itself.
     """
-    if not _are_states_numbered_contiguously(nfa.states):
-        nfa.renumber_states(start_from=0)
     pynfa = nfa.transition_fn._nfa.clone()
-    pynfa.state_count = len(nfa.states)
+    # A transition may lead to a state that was never added to `nfa` (MTBDD_NFA.add_state); it is a state as well.
+    pynfa.state_count = max(pynfa.state_count, len(nfa.states))
     pynfa.initial_states = nfa.initial_states
     pynfa.final_states = nfa.final_states
     return pynfa
@@ -140,8 +131,8 @@ def _add_transition(pynfa: libamaya.PyNFA, source: int, dest: int, symbol) -> No
     """
     Add a transition into `pynfa`, extending `pynfa.state_count` to cover `source` and `dest`.
 
-    A `MTBDDTransitionFn`'s underlying PyNFA is used as a transitions container whose states may be
-    arbitrary integers; `_snapshot_pynfa` renumbers them before the automaton is passed to the backend.
+    A construction may add a transition to a state before it adds the state to its MTBDD_NFA (MTBDD_NFA.add_state),
+    so the PyNFA can have more states than the MTBDD_NFA; `_snapshot_pynfa` keeps them.
     """
     pynfa.add_state(source)
     pynfa.add_state(dest)
@@ -169,18 +160,6 @@ class MTBDDTransitionFn():
             if _bits_matches_query(stored_bits, symbol):
                 targets.add(dest)
         return targets
-
-    def rename_states(self, mappings: Dict[int, int]):
-        """
-        Renames all states referenced within stored transitions using the provided mapping.
-
-        Requires all states present (as either transition origin or destination) to be present
-        in this mapping.
-
-        :param mappings: A dictionary mapping old states to their new names.
-        """
-        new_state_count = max(mappings.values(), default=-1) + 1
-        self._nfa.rename_states(mappings, new_state_count)
 
     def project_variable_away(self, variable: Var):
         """
@@ -312,9 +291,10 @@ class MTBDDTransitionFn():
             yield (origin_state, cs, destination_state)
 
     @staticmethod
-    def union_of(mtfn0: MTBDDTransitionFn, mtfn1: MTBDDTransitionFn) -> MTBDDTransitionFn:
+    def union_of(mtfn0: MTBDDTransitionFn, mtfn1: MTBDDTransitionFn, mtfn1_state_offset: int = 0) -> MTBDDTransitionFn:
         '''Creates a new MTBDD transition function that contains transitions
-        from both transition functions.
+        from both transition functions. The origin and destination of every transition of `mtfn1` are
+        increased by `mtfn1_state_offset`.
 
         Note: a transition function's underlying PyNFA may talk about a variable subset that is
         narrower than the transition function's own (nominal, declared) alphabet_variables - e.g.
@@ -346,7 +326,8 @@ class MTBDDTransitionFn():
         for origin, dest, symbol in mtfn0._nfa.get_symbolic_transitions():
             _add_transition(union_tfn._nfa, origin, dest, widen(symbol, mtfn0._nfa.vars))
         for origin, dest, symbol in mtfn1._nfa.get_symbolic_transitions():
-            _add_transition(union_tfn._nfa, origin, dest, widen(symbol, mtfn1._nfa.vars))
+            _add_transition(union_tfn._nfa, origin + mtfn1_state_offset, dest + mtfn1_state_offset,
+                            widen(symbol, mtfn1._nfa.vars))
 
         return union_tfn
 

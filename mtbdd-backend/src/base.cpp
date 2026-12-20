@@ -554,31 +554,26 @@ std::set<State> NFA::get_state_post(State state) {
 }
 
 std::vector<State> NFA::remove_states(const std::set<State>& states_to_remove) {
-    std::vector<State> new_state_of_old_state(state_count());
-    u64 new_state_count = 0;
-    for (State state = 0; state < static_cast<State>(state_count()); state++) {
-        new_state_of_old_state[state] = states_to_remove.contains(state) ? REMOVED_STATE : static_cast<State>(new_state_count++);
-    }
-    renumber_states(new_state_of_old_state, new_state_count);
-    return new_state_of_old_state;
-}
-
-void NFA::renumber_states(const std::vector<State>& new_state_of_old_state, u64 new_state_count) {
     LACE_ME;
     // The operation cache is keyed by a fresh operation id: the leaves computed for one renumbering must not
     // be reused by another one whose parameter lives at the same address.
     const u64 operation_id = get_next_operation_id();
 
     const u64 old_state_count = state_count();
-    auto is_old_state_kept = [&](State state) {
-        return state >= 0 && static_cast<u64>(state) < old_state_count && new_state_of_old_state[state] != REMOVED_STATE;
-    };
+    std::vector<State> new_state_of_old_state(old_state_count);
+    u64 new_state_count = 0;
+    for (State state = 0; state < static_cast<State>(old_state_count); state++) {
+        bool is_state_removed = states_to_remove.contains(state);
+        new_state_of_old_state[state] = is_state_removed ? REMOVED_STATE : static_cast<State>(new_state_count++);
+    }
 
     std::vector<sylvan::MTBDD> new_transitions(new_state_count, sylvan::mtbdd_false);
     for (State state = 0; state < static_cast<State>(old_state_count); state++) {
         sylvan::MTBDD state_transitions = transitions[state];
         State new_state = new_state_of_old_state[state];
-        if (new_state != REMOVED_STATE && state_transitions != sylvan::mtbdd_false) {
+        bool is_state_kept = (new_state != REMOVED_STATE);
+        bool has_state_transitions = (state_transitions != sylvan::mtbdd_false);
+        if (is_state_kept && has_state_transitions) {
             using namespace sylvan;
             MTBDD new_state_transitions = mtbdd_uapplyp(state_transitions, TASK(renumber_states_op), operation_id,
                                                         reinterpret_cast<u64>(&new_state_of_old_state));
@@ -589,6 +584,12 @@ void NFA::renumber_states(const std::vector<State>& new_state_of_old_state, u64 
     }
     transitions = std::move(new_transitions);
 
+    auto is_old_state_kept = [&](State state) {
+        bool is_state_in_range = (state >= 0 && static_cast<u64>(state) < old_state_count);
+        if (!is_state_in_range) return false;
+        State new_state = new_state_of_old_state[state];
+        return new_state != REMOVED_STATE;
+    };
     std::set<State> new_initial_states, new_final_states;
     for (State state : initial_states) {
         if (is_old_state_kept(state)) new_initial_states.insert(new_state_of_old_state[state]);
@@ -598,14 +599,8 @@ void NFA::renumber_states(const std::vector<State>& new_state_of_old_state, u64 
     }
     initial_states = std::move(new_initial_states);
     final_states   = std::move(new_final_states);
-}
 
-void NFA::rename_states(const std::unordered_map<State, State>& new_state_of_old_state_map, u64 new_state_count) {
-    std::vector<State> new_state_of_old_state(state_count(), REMOVED_STATE);
-    for (auto [old_state, new_state] : new_state_of_old_state_map) {
-        if (old_state >= 0 && static_cast<u64>(old_state) < state_count()) new_state_of_old_state[old_state] = new_state;
-    }
-    renumber_states(new_state_of_old_state, new_state_count);
+    return new_state_of_old_state;
 }
 
 void NFA::write_into_mata_format(std::ostream &output_stream) const {
