@@ -1214,12 +1214,22 @@ static NFA minimize_by_incremental_moore_refinement(NFA& dfa) {
         // other groups get fresh ids.
         predecessor_count_of_group.assign(previous_eq_class_id_of_group.size(), 0);
         for (u64 state_index = 0; state_index < state_count; state_index++) {
-            predecessor_count_of_group[group_index_of_state_index[state_index]] += predecessor_indices_of_index[state_index].size();
+            u64 group_index = group_index_of_state_index[state_index];
+            predecessor_count_of_group[group_index] += predecessor_indices_of_index[state_index].size();
         }
         for (u64 group_index = 0; group_index < previous_eq_class_id_of_group.size(); group_index++) {
-            u64& group_keeping_class_id = group_keeping_eq_class_id[previous_eq_class_id_of_group[group_index]];
-            if (group_keeping_class_id == no_group
-                || predecessor_count_of_group[group_index] > predecessor_count_of_group[group_keeping_class_id]) {
+            State previous_eq_class_id = previous_eq_class_id_of_group[group_index];
+            u64& group_keeping_class_id = group_keeping_eq_class_id[previous_eq_class_id];
+
+            bool is_class_id_unassigned = (group_keeping_class_id == no_group);
+            if (is_class_id_unassigned) {
+                group_keeping_class_id = group_index;
+                continue;
+            }
+
+            u64 predecessor_count_of_kept_group = predecessor_count_of_group[group_keeping_class_id];
+            bool has_group_more_predecessors = (predecessor_count_of_group[group_index] > predecessor_count_of_kept_group);
+            if (has_group_more_predecessors) {
                 group_keeping_class_id = group_index;
             }
         }
