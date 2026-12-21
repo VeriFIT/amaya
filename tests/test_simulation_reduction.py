@@ -32,7 +32,7 @@ def simulation_pruning_disabled():
 def make_nfa(states, initial_states, final_states, transitions) -> MTBDD_NFA:
     nfa = MTBDD_NFA(alphabet=LSBF_Alphabet.from_vars(TRACKS), automaton_type=AutomatonType.NFA,
                     state_semantics=AH_Atom(atom_type=AH_AtomType.CUSTOM, atom=None),
-                    states=set(states), initial_states=set(initial_states), final_states=set(final_states),
+                    states=range(max(states) + 1), initial_states=set(initial_states), final_states=set(final_states),
                     used_variables=list(TRACKS))
     for source, symbol, destination in transitions:
         nfa.update_transition_fn(source, symbol, destination)
