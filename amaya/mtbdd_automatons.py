@@ -121,8 +121,9 @@ class MTBDD_NFA(NFA):
                                                         mtfn1_state_offset=other_state_offset)
 
         self.states = range(other_state_offset + len(other.states))
-        self.final_states.update(state + other_state_offset for state in other.final_states)
-        self.initial_states.update(state + other_state_offset for state in other.initial_states)
+        # New sets, so that an automaton sharing a set with `self` is not modified.
+        self.final_states = self.final_states | {state + other_state_offset for state in other.final_states}
+        self.initial_states = self.initial_states | {state + other_state_offset for state in other.initial_states}
 
         self.applied_operations_info += ['union']
         self.used_variables = sorted(set(self.used_variables + other.used_variables))
@@ -178,11 +179,11 @@ class MTBDD_NFA(NFA):
             alphabet=self.alphabet,
             state_semantics=self.state_semantics,
             automaton_type=self.automaton_type,
-            initial_states=self.initial_states,
+            initial_states=set(self.initial_states),
             final_states={state for state in self.states if state not in self.final_states},
             states=self.states,
-            used_variables=self.used_variables,
-            applied_operations_info=self.applied_operations_info,
+            used_variables=list(self.used_variables),
+            applied_operations_info=list(self.applied_operations_info),
         )
         result.transition_fn = self.transition_fn.copy()
         result.applied_operations_info += ['complement']
